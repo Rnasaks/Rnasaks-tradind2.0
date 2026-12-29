@@ -60,9 +60,9 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
             pf=(sum(wins)/abs(sum(losses))) if losses else ("infinity" if wins else "n/a")
             wr=len(wins)/len(pnls)*100 if pnls else 0
             exp=total/len(pnls) if pnls else 0
-            answer=(f"Closed paper trades: {len(pnls)}\\nWin rate: {wr:.1f}%\\n"
-                    f"Expectancy: {exp:.4f} USDT/trade\\nProfit factor: {pf}\\n"
-                    f"Net PnL: {total:.4f} USDT\\nMax drawdown: {abs(maxdd)*100:.2f}%\\n"
+            answer=(f"Closed paper trades: {len(pnls)}\nWin rate: {wr:.1f}%\n"
+                    f"Expectancy: {exp:.4f} USDT/trade\nProfit factor: {pf}\n"
+                    f"Net PnL: {total:.4f} USDT\nMax drawdown: {abs(maxdd)*100:.2f}%\n"
                     "Paper results only; not independently validated.")
         elif cmd in {"/pause","/resume"}:
             value="true" if cmd=="/pause" else "false"
@@ -76,7 +76,7 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
     finally: con.close()
     import httpx
     httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",
-               json={"chat_id":settings.telegram_chat_id,"text":answer},timeout=10).raise_for_status()
+               json={"chat_id":settings.telegram_target_chat_id,"text":answer},timeout=10).raise_for_status()
     return {"ok":True}
 
 @app.post("/telegram/register")
