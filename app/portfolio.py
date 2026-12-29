@@ -25,7 +25,7 @@ def create_paper_entry(setup_hash,event):
         stop=float(event.metadata.get("structural_stop",event.price-1.5*event.atr))
         if stop<=0 or stop>=event.price:
             return {"created":False,"reason":"INVALID_STRUCTURAL_STOP"}
-        equity=float(os.getenv("PAPER_EQUITY_USDT","10000"))
+        equity=float(settings.paper_equity_usdt)
         deployed=sum(float(r["entry"])*float(r["remaining"]) for r in rows)
         available=max(0,equity-deployed)
         same_cluster=sum(1 for r in rows if cluster(r["symbol"])==cluster(event.ticker))
