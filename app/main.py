@@ -37,7 +37,7 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
     message=update.get("message") or update.get("edited_message") or {}
     chat=message.get("chat",{})
     incoming=(message.get("text") or "").strip()
-    if str(chat.get("id"))!=str(settings.telegram_chat_id): raise HTTPException(403,"Unauthorized Telegram chat")
+    if str(chat.get("id"))!=str(settings.telegram_target_chat_id): raise HTTPException(403,"Unauthorized Telegram chat")
     cmd=incoming.split()[0].split("@")[0].lower() if incoming else ""
     con=connect()
     try:
