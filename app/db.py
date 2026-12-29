@@ -19,8 +19,9 @@ def connect():
               id BIGSERIAL PRIMARY KEY,setup_hash TEXT UNIQUE,symbol TEXT,entry DOUBLE PRECISION,stop DOUBLE PRECISION,
               tp1 DOUBLE PRECISION,tp2 DOUBLE PRECISION,tp3 DOUBLE PRECISION,quantity DOUBLE PRECISION,
               remaining DOUBLE PRECISION,state TEXT,opened_at BIGINT,mfe DOUBLE PRECISION DEFAULT 0,
-              mae DOUBLE PRECISION DEFAULT 0)""")
+              mae DOUBLE PRECISION DEFAULT 0,realized_pnl DOUBLE PRECISION DEFAULT 0)""")
             cur.execute("CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        cur.execute("ALTER TABLE paper_positions ADD COLUMN IF NOT EXISTS realized_pnl DOUBLE PRECISION DEFAULT 0")
         con.commit()
         return con
     if os.getenv("VERCEL") == "1":
@@ -35,7 +36,10 @@ def connect():
     con.execute("CREATE INDEX IF NOT EXISTS idx_events_setup_time ON events(setup_hash,received_at)")
     con.execute("""CREATE TABLE IF NOT EXISTS paper_positions(
       id INTEGER PRIMARY KEY,setup_hash TEXT UNIQUE,symbol TEXT,entry REAL,stop REAL,tp1 REAL,tp2 REAL,tp3 REAL,
-      quantity REAL,remaining REAL,state TEXT,opened_at INTEGER,mfe REAL DEFAULT 0,mae REAL DEFAULT 0)""")
+      quantity REAL,remaining REAL,state TEXT,opened_at INTEGER,mfe REAL DEFAULT 0,mae REAL DEFAULT 0,realized_pnl REAL DEFAULT 0)""")
+    columns={row[1] for row in con.execute("PRAGMA table_info(paper_positions)").fetchall()}
+    if "realized_pnl" not in columns:
+        con.execute("ALTER TABLE paper_positions ADD COLUMN realized_pnl REAL DEFAULT 0")
     con.execute("CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
     con.commit()
     return con
