@@ -3,7 +3,13 @@ import ccxt, pandas as pd
 def binance_public():
     return ccxt.binance({"enableRateLimit": True, "options":{"defaultType":"spot"}})
 
+def normalize_symbol(symbol):
+    if "/" in symbol: return symbol
+    if symbol.endswith("USDT"): return symbol[:-4]+"/USDT"
+    raise ValueError("Only USDT-quoted Spot symbols are supported")
+
 def fetch_ohlcv(symbol="BTC/USDT", timeframe="1h", limit=300):
+    symbol=normalize_symbol(symbol)
     ex = binance_public()
     rows = ex.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
     df = pd.DataFrame(rows, columns=["timestamp","Open","High","Low","Close","Volume"])
