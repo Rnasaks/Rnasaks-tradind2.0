@@ -29,7 +29,7 @@ def send_setup_alert(event,score,components,setup_hash):
             event.price+1.5*risk,event.price+2.5*risk,event.price+3.5*risk,score,output="/tmp/rnasaks-charts")
         with open(path,"rb") as img:
             files={"photo":("setup.png",img,"image/png")}
-            data={"chat_id":settings.telegram_chat_id,"caption":text[:1000],
+            data={"chat_id":settings.telegram_chat_id,"caption":text[:1000],"parse_mode":"HTML",
                   "reply_markup":__import__("json").dumps({"inline_keyboard":keyboard})}
             response=httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendPhoto",
                                 data=data,files=files,timeout=25)
