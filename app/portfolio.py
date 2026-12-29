@@ -1,7 +1,7 @@
 import os,time
 from app.db import connect,DATABASE_URL
 from app.risk import size_spot_position
-from app.lifecycle import structural_levels,open_paper_position
+from app.lifecycle import Levels,structural_levels,open_paper_position
 from app.config import settings
 
 L1_CLUSTER={"BTC","ETH","BNB","SOL","ADA","AVAX","DOT","NEAR","SUI","APT","ATOM","SEI","TIA"}
@@ -40,7 +40,9 @@ def create_paper_entry(setup_hash,event):
           fee_bps=settings.taker_fee_bps,slippage_bps=settings.slippage_bps,
           spread_bps=settings.spread_bps)
         if plan.quantity<=0: return {"created":False,"reason":"INSUFFICIENT_SPENDABLE_CASH"}
-        levels=structural_levels(event.price,stop)
+        fallback=structural_levels(event.price,stop)
+        levels=Levels(event.price,stop,float(event.metadata.get("target1",fallback.tp1)),
+                      float(event.metadata.get("target2",fallback.tp2)),float(event.metadata.get("target3",fallback.tp3)))
         open_paper_position(setup_hash,event.ticker,levels,plan.quantity,int(time.time()))
         return {"created":True,"quantity":plan.quantity,"notional":plan.notional,
                 "risk_cash":plan.risk_cash,"risk_fraction":plan.risk_fraction,
