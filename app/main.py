@@ -50,14 +50,14 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
         if cmd=="/start":
             answer="RNASAKS Spot Intelligence\nAnalysis-only | Cash Spot | No exchange execution\n/status /signals /perf /pause /resume /tune"
         elif cmd=="/status":
-            total=con.execute("SELECT COUNT(*) AS n FROM events").fetchone()["n"]
-            opened=con.execute("SELECT COUNT(*) AS n FROM paper_positions WHERE state='OPEN'").fetchone()["n"]
+            total=con.execute("SELECT COUNT(*) AS n FROM rnasaks_events").fetchone()["n"]
+            opened=con.execute("SELECT COUNT(*) AS n FROM rnasaks_paper_positions WHERE state='OPEN'").fetchone()["n"]
             answer=f"Mode: STRICT_ANALYSIS_ONLY\nEvents: {total}\nOpen paper positions: {opened}\nLive execution: DISABLED"
         elif cmd=="/signals":
-            rows=con.execute("SELECT symbol,event_type,score,status FROM events ORDER BY id DESC LIMIT 10").fetchall()
-            answer="Recent events:\n"+("\n".join(f"{r['symbol']} {r['event_type']} score={r['score']}" for r in rows) or "None")
+            rows=con.execute("SELECT symbol,event_type,score,status FROM rnasaks_events ORDER BY id DESC LIMIT 10").fetchall()
+            answer="Recent rnasaks_events:\n"+("\n".join(f"{r['symbol']} {r['event_type']} score={r['score']}" for r in rows) or "None")
         elif cmd=="/perf":
-            rows=con.execute("SELECT realized_pnl FROM paper_positions WHERE state='CLOSED' ORDER BY opened_at").fetchall()
+            rows=con.execute("SELECT realized_pnl FROM rnasaks_paper_positions WHERE state='CLOSED' ORDER BY opened_at").fetchall()
             pnls=[float(r["realized_pnl"] or 0) for r in rows]
             wins=[x for x in pnls if x>0]; losses=[x for x in pnls if x<0]
             total=sum(pnls); curve=float(settings.paper_equity_usdt); peak=curve; maxdd=0.0
@@ -73,8 +73,8 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
         elif cmd in {"/pause","/resume"}:
             value="true" if cmd=="/pause" else "false"
             if os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or os.getenv("NEON_DATABASE_URL"):
-                con.execute("INSERT INTO kv(key,value) VALUES('paused',%s) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",(value,))
-            else: con.execute("INSERT OR REPLACE INTO kv(key,value) VALUES(?,?)",( "paused",value))
+                con.execute("INSERT INTO rnasaks_kv(key,value) VALUES('paused',%s) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",(value,))
+            else: con.execute("INSERT OR REPLACE INTO rnasaks_kv(key,value) VALUES(?,?)",( "paused",value))
             con.commit(); answer="Scanner paused." if value=="true" else "Scanner resumed. Analysis-only remains enforced."
         elif cmd=="/tune":
             answer="Runtime tuning is locked. Change reviewed Vercel environment variables and redeploy."
