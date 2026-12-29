@@ -21,7 +21,7 @@ def connect():
               remaining DOUBLE PRECISION,state TEXT,opened_at BIGINT,mfe DOUBLE PRECISION DEFAULT 0,
               mae DOUBLE PRECISION DEFAULT 0,realized_pnl DOUBLE PRECISION DEFAULT 0)""")
             cur.execute("CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
-        cur.execute("ALTER TABLE paper_positions ADD COLUMN IF NOT EXISTS realized_pnl DOUBLE PRECISION DEFAULT 0")
+            cur.execute("ALTER TABLE paper_positions ADD COLUMN IF NOT EXISTS realized_pnl DOUBLE PRECISION DEFAULT 0")
         con.commit()
         return con
     if os.getenv("VERCEL") == "1":
