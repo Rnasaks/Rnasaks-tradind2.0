@@ -1,11 +1,12 @@
 //@version=6
-indicator("RNASAKS Spot Accumulation + Breakout [Confirmed]", overlay=true, max_labels_count=100)
+indicator("RNASAKS Spot Accumulation + Breakout [Lifecycle]", overlay=true, max_labels_count=150)
 secret = input.string("SET_WEBHOOK_SECRET", "Webhook secret")
 rangeLen = input.int(20, "Range lookback", minval=5)
 rvolLen = input.int(20, "RVOL length", minval=5)
 rvolMin = input.float(1.5, "Minimum RVOL", step=0.1)
 atrLen = input.int(14, "ATR length")
 emaLen = input.int(50, "Execution EMA")
+
 htf4hFast = request.security(syminfo.tickerid,"240",ta.ema(close,50)[1],lookahead=barmerge.lookahead_on)
 htf4hSlow = request.security(syminfo.tickerid,"240",ta.ema(close,200)[1],lookahead=barmerge.lookahead_on)
 htf1dFast = request.security(syminfo.tickerid,"D",ta.ema(close,50)[1],lookahead=barmerge.lookahead_on)
@@ -13,6 +14,7 @@ htf1dSlow = request.security(syminfo.tickerid,"D",ta.ema(close,200)[1],lookahead
 htf4hSlopeUp = request.security(syminfo.tickerid,"240",ta.ema(close,50)[1] > ta.ema(close,50)[2],lookahead=barmerge.lookahead_on)
 htf1dSlopeUp = request.security(syminfo.tickerid,"D",ta.ema(close,50)[1] > ta.ema(close,50)[2],lookahead=barmerge.lookahead_on)
 bias = htf4hFast > htf4hSlow and htf1dFast > htf1dSlow and htf4hSlopeUp and htf1dSlopeUp
+
 atr = ta.atr(atrLen)
 atrPct = atr/close
 atrBase = ta.sma(atrPct,50)
@@ -26,7 +28,7 @@ breakout = close > priorHigh and rvol >= rvolMin and expansion
 retest = low <= priorHigh and close > priorHigh and close > open and rvol >= 1
 emaOK = close > ta.ema(close,emaLen)
 isExecTf = timeframe.period == "15" or timeframe.period == "60"
-signal = barstate.isconfirmed and isExecTf and bias and emaOK and ((breakout and (compression[1] or expansion)) or sweepReclaim or retest)
+
 swingLow = ta.lowest(low,10)[1]
 swingHigh = ta.highest(high,50)[1]
 riskPerUnit = close-swingLow
@@ -38,9 +40,62 @@ volatilityScore = expansion ? 1.0 : compression ? 0.5 : 0.0
 rrScore = math.min(1.0,math.max(0.0,rrTp1/2.0))
 rrOK = rrTp1 >= 1.5 and swingHigh > close
 score = math.round(30*trendScore+25*liqScore+15*volScore+10*volatilityScore+20*rrScore)
+
+var bool setupActive = false
+var bool entered = false
+var bool tp1Done = false
+var bool tp2Done = false
+var float setupTrigger = na
+var float entryPrice = na
+var float structuralStop = na
+var float target1 = na
+var float target2 = na
+var float target3 = na
+var int setupBar = na
+
+f_payload(string eventType, float px, float stopPx, float rrValue, int scoreValue) =>
+    '{"auth":"' + secret + '","event_id":"' + syminfo.tickerid + '-' + timeframe.period + '-' + eventType + '-' + str.tostring(time_close) + '","exchange":"' + syminfo.prefix + '","ticker":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","event_type":"' + eventType + '","price":' + str.tostring(px) + ',"atr":' + str.tostring(atr) + ',"rvol":' + str.tostring(rvol) + ',"candle_time":' + str.tostring(int(time_close/1000)) + ',"received_time":' + str.tostring(int(timenow/1000)) + ',"confirmed":true,"metadata":{"htf_aligned":' + str.tostring(bias) + ',"trend_structure":' + str.tostring(trendScore) + ',"liquidity_retest":' + str.tostring(liqScore) + ',"volume_proxy":' + str.tostring(volScore) + ',"volatility":' + str.tostring(volatilityScore) + ',"risk_reward":' + str.tostring(rrScore) + ',"rr_tp1":' + str.tostring(rrValue) + ',"structural_stop":' + str.tostring(stopPx) + ',"overhead_supply":' + str.tostring(not rrOK) + ',"illiquid":' + str.tostring(rvol < 0.5) + ',"news_block":false}}'
+
+newSetup = barstate.isconfirmed and isExecTf and not setupActive and bias and emaOK and
+     ((breakout and (compression[1] or expansion)) or sweepReclaim or retest) and rrOK and score >= 78
+
+if newSetup
+    setupActive := true
+    entered := false
+    tp1Done := false
+    tp2Done := false
+    setupTrigger := (breakout or retest) ? priorHigh : high
+    entryPrice := close
+    structuralStop := swingLow
+    float unitRisk = math.max(entryPrice-structuralStop,atr)
+    target1 := entryPrice + unitRisk*1.5
+    target2 := entryPrice + unitRisk*2.5
+    target3 := entryPrice + unitRisk*3.5
+    setupBar := bar_index
+    alert(f_payload("SETUP_READY",close,structuralStop,rrTp1,score),alert.freq_once_per_bar_close)
+
+if barstate.isconfirmed and setupActive and not entered and bar_index > setupBar
+    if close > setupTrigger
+        entered := true
+        alert(f_payload("ENTRY_TRIGGERED",close,structuralStop,rrTp1,score),alert.freq_once_per_bar_close)
+    else if bar_index-setupBar > 24
+        setupActive := false
+
+if barstate.isconfirmed and setupActive and entered
+    if close <= structuralStop
+        alert(f_payload("SL_INVALIDATED",close,structuralStop,rrTp1,score),alert.freq_once_per_bar_close)
+        setupActive := false
+    else if not tp1Done and close >= target1
+        tp1Done := true
+        structuralStop := entryPrice
+        alert(f_payload("TP1_HIT",close,structuralStop,rrTp1,score),alert.freq_once_per_bar_close)
+    else if tp1Done and not tp2Done and close >= target2
+        tp2Done := true
+        alert(f_payload("TP2_HIT",close,structuralStop,rrTp1,score),alert.freq_once_per_bar_close)
+    else if tp2Done and close >= target3
+        alert(f_payload("TP3_HIT",close,structuralStop,rrTp1,score),alert.freq_once_per_bar_close)
+        setupActive := false
+
 plot(priorHigh,"Prior Range High",color=color.new(color.aqua,30))
 plot(ta.ema(close,emaLen),"EMA",color=color.orange)
-plotshape(signal and rrOK,title="Confirmed setup",style=shape.labelup,location=location.belowbar,text="SPOT SETUP",color=color.green)
-payload = '{"auth":"' + secret + '","event_id":"' + syminfo.tickerid + '-' + timeframe.period + '-' + str.tostring(time_close) + '","exchange":"' + syminfo.prefix + '","ticker":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","event_type":"SETUP_READY","price":' + str.tostring(close) + ',"atr":' + str.tostring(atr) + ',"rvol":' + str.tostring(rvol) + ',"candle_time":' + str.tostring(int(time_close/1000)) + ',"received_time":' + str.tostring(int(timenow/1000)) + ',"confirmed":true,"metadata":{"htf_aligned":' + str.tostring(bias) + ',"trend_structure":' + str.tostring(trendScore) + ',"liquidity_retest":' + str.tostring(liqScore) + ',"volume_proxy":' + str.tostring(volScore) + ',"volatility":' + str.tostring(volatilityScore) + ',"risk_reward":' + str.tostring(rrScore) + ',"rr_tp1":' + str.tostring(rrTp1) + ',"overhead_supply":' + str.tostring(not rrOK) + ',"illiquid":' + str.tostring(rvol < 0.5) + ',"news_block":false}}'
-if signal and rrOK and score >= 78
-    alert(payload,alert.freq_once_per_bar_close)
+plotshape(newSetup,title="Confirmed setup",style=shape.labelup,location=location.belowbar,text="SPOT SETUP",color=color.green)
