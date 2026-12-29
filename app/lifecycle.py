@@ -23,18 +23,18 @@ def open_paper_position(setup_hash,symbol,levels,quantity,opened_at):
     if quantity<=0: raise ValueError("quantity must be positive")
     con=connect()
     try:
-        _run(con,"""INSERT INTO paper_positions(setup_hash,symbol,entry,stop,tp1,tp2,tp3,quantity,remaining,state,opened_at)
+        _run(con,"""INSERT INTO rnasaks_paper_positions(setup_hash,symbol,entry,stop,tp1,tp2,tp3,quantity,remaining,state,opened_at)
           VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(setup_hash) DO NOTHING""",
           (setup_hash,symbol,levels.entry,levels.stop,levels.tp1,levels.tp2,levels.tp3,quantity,quantity,"OPEN",opened_at))
         con.commit()
     finally: con.close()
 
-def mark_paper_positions(symbol,price,now):
+def mark_rnasaks_paper_positions(symbol,price,now):
     con=connect(); out=[]
     fee=settings.taker_fee_bps/10000
     friction=(settings.slippage_bps+settings.spread_bps)/10000
     try:
-        rows=_run(con,"SELECT * FROM paper_positions WHERE symbol=? AND state='OPEN'",(symbol,)).fetchall()
+        rows=_run(con,"SELECT * FROM rnasaks_paper_positions WHERE symbol=? AND state='OPEN'",(symbol,)).fetchall()
         for p in rows:
             mfe=max(p["mfe"],(price-p["entry"])/p["entry"])
             mae=min(p["mae"],(price-p["entry"])/p["entry"])
@@ -54,7 +54,7 @@ def mark_paper_positions(symbol,price,now):
             if tranche:
                 net_per_unit=price-float(p["entry"])-float(p["entry"])*(fee+friction)-price*fee
                 realized+=tranche*net_per_unit
-            _run(con,"UPDATE paper_positions SET remaining=?,stop=?,state=?,mfe=?,mae=?,realized_pnl=? WHERE id=?",
+            _run(con,"UPDATE rnasaks_paper_positions SET remaining=?,stop=?,state=?,mfe=?,mae=?,realized_pnl=? WHERE id=?",
                  (remaining,stop,state,mfe,mae,realized,p["id"]))
             if event: out.append({"event":event,"symbol":symbol,"price":price,"remaining":remaining,"realized_pnl":realized})
         con.commit()
