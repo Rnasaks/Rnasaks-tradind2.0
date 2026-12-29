@@ -1,4 +1,4 @@
-import hmac,time
+import hmac,time,hashlib
 from fastapi import APIRouter,HTTPException
 from pydantic import BaseModel,Field
 from app.config import settings
@@ -40,7 +40,7 @@ def tradingview_webhook(event:TradingViewEvent):
     except Exception as exc: raise HTTPException(409,f"Public OHLCV cross-check failed: {exc}")
     meta=dict(event.metadata); meta["confirmed"]=event.confirmed
     result=score_setup(meta,settings.min_confluence_score)
-    setup_id=str(meta.get("setup_id") or f"{event.ticker}-{event.timeframe}-{event.candle_time}")[:180]\n    setup_hash=setup_fingerprint(event.ticker,event.timeframe,int.from_bytes(setup_id.encode()[:8].ljust(8,b"\\0"),"big"),"SETUP")
+    setup_id=str(meta.get("setup_id") or f"{event.ticker}-{event.timeframe}-{event.candle_time}")[:180]\n    setup_hash=hashlib.sha256(setup_id.encode()).hexdigest()
     accepted=record_event(event.event_id,setup_hash,event.ticker,event.event_type,event.candle_time,now,
       event.model_dump(exclude={"auth"}),result.total)
     if not accepted: return {"status":"DUPLICATE_OR_COOLDOWN","score":result.total}
