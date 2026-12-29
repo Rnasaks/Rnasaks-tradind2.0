@@ -1,28 +1,64 @@
-import json, sqlite3, time
+import json, os, sqlite3
 from pathlib import Path
 from app.config import settings
 
+DATABASE_URL = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or os.getenv("NEON_DATABASE_URL")
+
 def connect():
-    Path(settings.database_path).parent.mkdir(parents=True, exist_ok=True)
+    if DATABASE_URL:
+        import psycopg
+        from psycopg.rows import dict_row
+        con=psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=8)
+        with con.cursor() as cur:
+            cur.execute("""CREATE TABLE IF NOT EXISTS events(
+              id BIGSERIAL PRIMARY KEY,event_id TEXT UNIQUE,setup_hash TEXT,symbol TEXT,
+              event_type TEXT,candle_time BIGINT,received_at BIGINT,payload TEXT,
+              score INTEGER,status TEXT DEFAULT 'RECEIVED')""")
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_events_setup_time ON events(setup_hash,received_at)")
+            cur.execute("""CREATE TABLE IF NOT EXISTS paper_positions(
+              id BIGSERIAL PRIMARY KEY,setup_hash TEXT UNIQUE,symbol TEXT,entry DOUBLE PRECISION,stop DOUBLE PRECISION,
+              tp1 DOUBLE PRECISION,tp2 DOUBLE PRECISION,tp3 DOUBLE PRECISION,quantity DOUBLE PRECISION,
+              remaining DOUBLE PRECISION,state TEXT,opened_at BIGINT,mfe DOUBLE PRECISION DEFAULT 0,
+              mae DOUBLE PRECISION DEFAULT 0)""")
+            cur.execute("CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        con.commit()
+        return con
+    if os.getenv("VERCEL") == "1":
+        raise RuntimeError("DATABASE_URL is required on Vercel; SQLite is not persistent")
+    Path(settings.database_path).parent.mkdir(parents=True,exist_ok=True)
     con=sqlite3.connect(settings.database_path,timeout=20)
     con.row_factory=sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("""CREATE TABLE IF NOT EXISTS events(
-      id INTEGER PRIMARY KEY,event_id TEXT UNIQUE,setup_hash TEXT,symbol TEXT,
-      event_type TEXT,candle_time INTEGER,received_at INTEGER,payload TEXT,
-      score INTEGER,status TEXT DEFAULT 'RECEIVED')""")
-    con.execute("""CREATE INDEX IF NOT EXISTS idx_events_setup_time ON events(setup_hash,received_at)""")
+      id INTEGER PRIMARY KEY,event_id TEXT UNIQUE,setup_hash TEXT,symbol TEXT,event_type TEXT,
+      candle_time INTEGER,received_at INTEGER,payload TEXT,score INTEGER,status TEXT DEFAULT 'RECEIVED')""")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_events_setup_time ON events(setup_hash,received_at)")
     con.execute("""CREATE TABLE IF NOT EXISTS paper_positions(
-      id INTEGER PRIMARY KEY,setup_hash TEXT UNIQUE,symbol TEXT,entry REAL,stop REAL,
-      tp1 REAL,tp2 REAL,tp3 REAL,quantity REAL,remaining REAL,state TEXT,
-      opened_at INTEGER,mfe REAL DEFAULT 0,mae REAL DEFAULT 0)""")
+      id INTEGER PRIMARY KEY,setup_hash TEXT UNIQUE,symbol TEXT,entry REAL,stop REAL,tp1 REAL,tp2 REAL,tp3 REAL,
+      quantity REAL,remaining REAL,state TEXT,opened_at INTEGER,mfe REAL DEFAULT 0,mae REAL DEFAULT 0)""")
     con.execute("CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
     con.commit()
     return con
 
-def record_event(event_id,setup_hash,symbol,event_type,candle_time,received_at,payload,score,cooldown_seconds=21600,ttl_seconds=86400):
+def record_event(event_id,setup_hash,symbol,event_type,candle_time,received_at,payload,score,
+                 cooldown_seconds=21600,ttl_seconds=86400):
     con=connect()
     try:
+        if DATABASE_URL:
+            with con.cursor() as cur:
+                cur.execute("DELETE FROM events WHERE received_at < %s",(received_at-ttl_seconds,))
+                cur.execute("SELECT value FROM kv WHERE key='paused'")
+                paused=cur.fetchone()
+                if paused and paused["value"]=="true": return False
+                cur.execute("SELECT 1 FROM events WHERE setup_hash=%s AND received_at >= %s LIMIT 1",
+                            (setup_hash,received_at-cooldown_seconds))
+                if cur.fetchone(): return False
+                cur.execute("""INSERT INTO events(event_id,setup_hash,symbol,event_type,candle_time,received_at,payload,score)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(event_id) DO NOTHING""",
+                    (event_id,setup_hash,symbol,event_type,candle_time,received_at,json.dumps(payload),score))
+                inserted=cur.rowcount==1
+            con.commit()
+            return inserted
         con.execute("DELETE FROM events WHERE received_at < ?",(received_at-ttl_seconds,))
         paused=con.execute("SELECT value FROM kv WHERE key='paused'").fetchone()
         if paused and paused["value"]=="true": return False
@@ -33,7 +69,7 @@ def record_event(event_id,setup_hash,symbol,event_type,candle_time,received_at,p
                     (event_id,setup_hash,symbol,event_type,candle_time,received_at,json.dumps(payload),score))
         con.commit()
         return True
-    except sqlite3.IntegrityError:
-        return False
-    finally:
-        con.close()
+    except Exception as exc:
+        if exc.__class__.__name__=="IntegrityError": return False
+        raise
+    finally: con.close()
