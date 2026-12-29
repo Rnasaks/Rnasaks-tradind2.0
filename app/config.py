@@ -1,3 +1,4 @@
+import json
 from pydantic_settings import BaseSettings,SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -26,6 +27,15 @@ class Settings(BaseSettings):
 
     @property
     def telegram_target_chat_id(self):
-        return self.telegram_chat_id or (self.telegram_allowed_user_ids.split(",")[0].strip() if self.telegram_allowed_user_ids else "")
+        if self.telegram_chat_id: return self.telegram_chat_id
+        raw=self.telegram_allowed_user_ids.strip()
+        if not raw: return ""
+        try:
+            parsed=json.loads(raw)
+            if isinstance(parsed,list) and parsed: return str(parsed[0])
+            if isinstance(parsed,(str,int)): return str(parsed)
+        except Exception:
+            pass
+        return raw.split(",")[0].strip()
 
 settings=Settings()
