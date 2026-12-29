@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 from app.config import settings
 from app.db import record_event
 from app.quant import score_setup, setup_fingerprint
+from app.market import crosscheck_tv_close
 
 router = APIRouter()
 
@@ -35,6 +36,14 @@ def tradingview_webhook(event: TradingViewEvent, x_webhook_signature: str | None
         raise HTTPException(409, "Stale webhook rejected")
     if event.candle_time > now+30 or event.candle_time < now-86400*10:
         raise HTTPException(422, "Invalid candle timestamp")
+    if abs(event.received_time-event.candle_time) > settings.max_webhook_age_seconds:
+        raise HTTPException(409, "Delayed candle event rejected")
+    if event.exchange.upper() != "BINANCE":
+        raise HTTPException(422, "Only Binance Spot alerts are accepted")
+    try:
+        crosscheck_tv_close(event.ticker,event.timeframe,event.candle_time,event.price)
+    except Exception as exc:
+        raise HTTPException(409, f"Public OHLCV cross-check failed: {exc}")
     meta = dict(event.metadata)
     meta["confirmed"] = event.confirmed
     result = score_setup(meta, settings.min_confluence_score)
