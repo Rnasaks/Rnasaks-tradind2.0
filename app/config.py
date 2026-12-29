@@ -1,12 +1,13 @@
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings,SettingsConfigDict
 
 class Settings(BaseSettings):
-    model_config=SettingsConfigDict(env_file=".env",extra="ignore")
+    model_config=SettingsConfigDict(env_file=".env",extra="ignore",case_sensitive=False)
     app_env:str="development"
     database_path:str="data/rnasaks.db"
     webhook_secret:str=""
     telegram_bot_token:str=""
     telegram_chat_id:str=""
+    telegram_allowed_user_ids:str=""
     telegram_webhook_secret:str=""
     cron_secret:str=""
     scan_top_n:int=50
@@ -22,5 +23,9 @@ class Settings(BaseSettings):
     slippage_bps:float=8
     spread_bps:float=5
     alerts_enabled:bool=False
+
+    @property
+    def telegram_target_chat_id(self):
+        return self.telegram_chat_id or (self.telegram_allowed_user_ids.split(",")[0].strip() if self.telegram_allowed_user_ids else "")
 
 settings=Settings()
