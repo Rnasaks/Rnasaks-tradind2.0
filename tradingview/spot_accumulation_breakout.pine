@@ -10,7 +10,9 @@ htf4hFast = request.security(syminfo.tickerid,"240",ta.ema(close,50)[1],lookahea
 htf4hSlow = request.security(syminfo.tickerid,"240",ta.ema(close,200)[1],lookahead=barmerge.lookahead_on)
 htf1dFast = request.security(syminfo.tickerid,"D",ta.ema(close,50)[1],lookahead=barmerge.lookahead_on)
 htf1dSlow = request.security(syminfo.tickerid,"D",ta.ema(close,200)[1],lookahead=barmerge.lookahead_on)
-bias = htf4hFast > htf4hSlow and htf1dFast > htf1dSlow and htf4hFast > htf4hFast[1] and htf1dFast > htf1dFast[1]
+htf4hSlopeUp = request.security(syminfo.tickerid,"240",ta.ema(close,50)[1] > ta.ema(close,50)[2],lookahead=barmerge.lookahead_on)
+htf1dSlopeUp = request.security(syminfo.tickerid,"D",ta.ema(close,50)[1] > ta.ema(close,50)[2],lookahead=barmerge.lookahead_on)
+bias = htf4hFast > htf4hSlow and htf1dFast > htf1dSlow and htf4hSlopeUp and htf1dSlopeUp
 atr = ta.atr(atrLen)
 atrPct = atr/close
 atrBase = ta.sma(atrPct,50)
