@@ -1,5 +1,6 @@
 from dataclasses import dataclass
-from app.db import connect, DATABASE_URL
+from app.db import connect,DATABASE_URL
+from app.config import settings
 
 @dataclass
 class Levels:
@@ -30,19 +31,32 @@ def open_paper_position(setup_hash,symbol,levels,quantity,opened_at):
 
 def mark_paper_positions(symbol,price,now):
     con=connect(); out=[]
+    fee=settings.taker_fee_bps/10000
+    friction=(settings.slippage_bps+settings.spread_bps)/10000
     try:
         rows=_run(con,"SELECT * FROM paper_positions WHERE symbol=? AND state='OPEN'",(symbol,)).fetchall()
         for p in rows:
             mfe=max(p["mfe"],(price-p["entry"])/p["entry"])
             mae=min(p["mae"],(price-p["entry"])/p["entry"])
-            remaining=p["remaining"]; stop=p["stop"]; state="OPEN"; event=None
-            if price<=stop: remaining=0; state="CLOSED"; event="SL_INVALIDATED"
-            elif price>=p["tp3"]: remaining=0; state="CLOSED"; event="TP3_HIT"
-            elif price>=p["tp2"] and remaining>p["quantity"]*.34: remaining=p["quantity"]*.34; event="TP2_HIT"
-            elif price>=p["tp1"] and remaining>p["quantity"]*.67: remaining=p["quantity"]*.67; stop=p["entry"]; event="TP1_HIT"
-            _run(con,"UPDATE paper_positions SET remaining=?,stop=?,state=?,mfe=?,mae=? WHERE id=?",
-                 (remaining,stop,state,mfe,mae,p["id"]))
-            if event: out.append({"event":event,"symbol":symbol,"price":price,"remaining":remaining})
+            remaining=float(p["remaining"]); stop=float(p["stop"]); state="OPEN"; event=None
+            realized=float(p["realized_pnl"] or 0)
+            if price<=stop:
+                tranche=remaining; remaining=0; state="CLOSED"; event="SL_INVALIDATED"
+            elif price>=p["tp3"]:
+                tranche=remaining; remaining=0; state="CLOSED"; event="TP3_HIT"
+            elif price>=p["tp2"] and remaining>p["quantity"]*.34:
+                tranche=remaining-p["quantity"]*.34; remaining=p["quantity"]*.34; event="TP2_HIT"
+            elif price>=p["tp1"] and remaining>p["quantity"]*.67:
+                tranche=remaining-p["quantity"]*.67; remaining=p["quantity"]*.67
+                stop=p["entry"]; event="TP1_HIT"
+            else:
+                tranche=0
+            if tranche:
+                net_per_unit=price-float(p["entry"])-float(p["entry"])*(fee+friction)-price*fee
+                realized+=tranche*net_per_unit
+            _run(con,"UPDATE paper_positions SET remaining=?,stop=?,state=?,mfe=?,mae=?,realized_pnl=? WHERE id=?",
+                 (remaining,stop,state,mfe,mae,realized,p["id"]))
+            if event: out.append({"event":event,"symbol":symbol,"price":price,"remaining":remaining,"realized_pnl":realized})
         con.commit()
         return out
     finally: con.close()
