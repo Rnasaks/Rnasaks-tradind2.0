@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "app/main.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{tests/**,docs/**,tradingview/**}"
+    }
+  },
+  "crons": [
+    {
+      "path": "/cron/scan",
+      "schedule": "15 2 * * *"
+    }
+  ]
+}
