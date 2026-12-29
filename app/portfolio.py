@@ -16,8 +16,8 @@ def _run(con,sql,params=()):
 def create_paper_entry(setup_hash,event):
     con=connect()
     try:
-        rows=_run(con,"SELECT symbol,entry,remaining FROM paper_positions WHERE state='OPEN'").fetchall()
-        if len(rows)>=settings.max_open_paper_positions:
+        rows=_run(con,"SELECT symbol,entry,remaining FROM rnasaks_paper_positions WHERE state='OPEN'").fetchall()
+        if len(rows)>=settings.max_open_rnasaks_paper_positions:
             return {"created":False,"reason":"MAX_CONCURRENT_POSITIONS"}
         if any(r["symbol"]==event.ticker for r in rows):
             return {"created":False,"reason":"SYMBOL_ALREADY_OPEN"}
