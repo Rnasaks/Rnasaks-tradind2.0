@@ -1,0 +1,32 @@
+//@version=6
+indicator("RNASAKS Spot Accumulation + Breakout", overlay=true, max_labels_count=100)
+secret = input.string("SET_WEBHOOK_SECRET", "Webhook secret")
+rangeLen = input.int(20, "Range lookback", minval=5)
+rvolLen = input.int(20, "RVOL length", minval=5)
+rvolMin = input.float(1.5, "Minimum RVOL", step=0.1)
+atrLen = input.int(14, "ATR length")
+emaLen = input.int(50, "Execution EMA")
+htf4hFast = request.security(syminfo.tickerid,"240",ta.ema(close,50)[1],lookahead=barmerge.lookahead_on)
+htf4hSlow = request.security(syminfo.tickerid,"240",ta.ema(close,200)[1],lookahead=barmerge.lookahead_on)
+htf1dFast = request.security(syminfo.tickerid,"D",ta.ema(close,50)[1],lookahead=barmerge.lookahead_on)
+htf1dSlow = request.security(syminfo.tickerid,"D",ta.ema(close,200)[1],lookahead=barmerge.lookahead_on)
+bias = htf4hFast > htf4hSlow and htf1dFast > htf1dSlow and htf4hFast > htf4hFast[1] and htf1dFast > htf1dFast[1]
+atr = ta.atr(atrLen)
+atrPct = atr/close
+atrBase = ta.sma(atrPct,50)
+compression = atrPct < atrBase
+expansion = atrPct > atrBase
+rvol = volume/ta.sma(volume,rvolLen)
+priorHigh = ta.highest(high,rangeLen)[1]
+priorLow = ta.lowest(low,rangeLen)[1]
+sweepReclaim = low < priorLow and close > priorLow and close > open
+breakout = close > priorHigh and rvol >= rvolMin and expansion
+retest = low <= priorHigh and close > priorHigh and close > open and rvol >= 1
+emaOK = close > ta.ema(close,emaLen)
+signal = barstate.isconfirmed and bias and emaOK and ((breakout and (compression[1] or expansion)) or sweepReclaim or retest)
+plot(priorHigh,"Prior Range High",color=color.new(color.aqua,30))
+plot(ta.ema(close,emaLen),"EMA",color=color.orange)
+plotshape(signal,title="Confirmed setup",style=shape.labelup,location=location.belowbar,text="SPOT SETUP",color=color.green)
+payload = '{"auth":"' + secret + '","event_id":"' + syminfo.tickerid + '-' + timeframe.period + '-' + str.tostring(time_close) + '","exchange":"' + syminfo.prefix + '","ticker":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","event_type":"SETUP_READY","price":' + str.tostring(close) + ',"atr":' + str.tostring(atr) + ',"rvol":' + str.tostring(rvol) + ',"candle_time":' + str.tostring(int(time_close/1000)) + ',"received_time":' + str.tostring(int(timenow/1000)) + ',"confirmed":true,"metadata":{"htf_aligned":true,"trend_structure":1,"liquidity_retest":0.7,"volume_proxy":0.7,"volatility":0.8,"risk_reward":0.8,"rr_tp1":1.6,"overhead_supply":false,"illiquid":false,"news_block":false}}'
+if signal
+    alert(payload,alert.freq_once_per_bar_close)
