@@ -21,3 +21,23 @@ def top_usdt_symbols(limit=50):
             qv = tickers[symbol].get("quoteVolume") or 0
             candidates.append((symbol,float(qv)))
     return [s for s,_ in sorted(candidates,key=lambda x:x[1],reverse=True)[:limit]]
+
+def crosscheck_tv_close(ticker, timeframe, candle_close_time, tv_close, tolerance=0.0015):
+    """Fail-closed Binance Spot public OHLCV cross-check against the TV confirmed close."""
+    if timeframe not in {"15","60"}:
+        raise ValueError("Only 15m and 1h execution timeframes are supported")
+    symbol=ticker
+    if "/" not in symbol:
+        if not symbol.endswith("USDT"):
+            raise ValueError("Only USDT-quoted Spot symbols are supported")
+        symbol=symbol[:-4]+"/USDT"
+    tf="15m" if timeframe=="15" else "1h"
+    rows=binance_public().fetch_ohlcv(symbol,timeframe=tf,limit=4)
+    duration=900 if tf=="15m" else 3600
+    matches=[r for r in rows if abs((int(r[0]/1000)+duration)-int(candle_close_time))<=90]
+    if not matches:
+        raise ValueError("No matching closed Binance candle; reject webhook")
+    exchange_close=float(matches[-1][4])
+    if abs(exchange_close-float(tv_close))/exchange_close > tolerance:
+        raise ValueError("TradingView close differs from Binance public OHLCV")
+    return {"symbol":symbol,"exchange_close":exchange_close,"verified":True}
