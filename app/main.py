@@ -51,7 +51,19 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
             rows=con.execute("SELECT symbol,event_type,score,status FROM events ORDER BY id DESC LIMIT 10").fetchall()
             answer="Recent events:\n"+("\n".join(f"{r['symbol']} {r['event_type']} score={r['score']}" for r in rows) or "None")
         elif cmd=="/perf":
-            answer="Performance metrics are not certified yet. Full fee-aware walk-forward validation and closed-trade reconciliation are required."
+            rows=con.execute("SELECT realized_pnl FROM paper_positions WHERE state='CLOSED' ORDER BY opened_at").fetchall()
+            pnls=[float(r["realized_pnl"] or 0) for r in rows]
+            wins=[x for x in pnls if x>0]; losses=[x for x in pnls if x<0]
+            total=sum(pnls); curve=float(settings.paper_equity_usdt); peak=curve; maxdd=0.0
+            for pnl in pnls:
+                curve+=pnl; peak=max(peak,curve); maxdd=min(maxdd,curve/peak-1 if peak else 0)
+            pf=(sum(wins)/abs(sum(losses))) if losses else ("infinity" if wins else "n/a")
+            wr=len(wins)/len(pnls)*100 if pnls else 0
+            exp=total/len(pnls) if pnls else 0
+            answer=(f"Closed paper trades: {len(pnls)}\\nWin rate: {wr:.1f}%\\n"
+                    f"Expectancy: {exp:.4f} USDT/trade\\nProfit factor: {pf}\\n"
+                    f"Net PnL: {total:.4f} USDT\\nMax drawdown: {abs(maxdd)*100:.2f}%\\n"
+                    "Paper results only; not independently validated.")
         elif cmd in {"/pause","/resume"}:
             value="true" if cmd=="/pause" else "false"
             if os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or os.getenv("NEON_DATABASE_URL"):
@@ -66,3 +78,18 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
     httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",
                json={"chat_id":settings.telegram_chat_id,"text":answer},timeout=10).raise_for_status()
     return {"ok":True}
+
+@app.post("/telegram/register")
+def register_telegram_webhook(x_setup_secret:str|None=Header(default=None)):
+    if not settings.cron_secret or x_setup_secret!=settings.cron_secret:
+        raise HTTPException(401,"Unauthorized setup request")
+    if not settings.telegram_bot_token or not settings.telegram_webhook_secret:
+        raise HTTPException(503,"Telegram token and webhook secret must be configured")
+    host=os.getenv("VERCEL_PROJECT_PRODUCTION_URL") or os.getenv("VERCEL_URL")
+    if not host: raise HTTPException(503,"Vercel deployment URL unavailable")
+    url="https://"+host+"/telegram/webhook"
+    import httpx
+    response=httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/setWebhook",
+      json={"url":url,"secret_token":settings.telegram_webhook_secret,"allowed_updates":["message"]},timeout=15)
+    response.raise_for_status()
+    return {"ok":True,"webhook_url":url,"telegram":response.json().get("description","registered")}
