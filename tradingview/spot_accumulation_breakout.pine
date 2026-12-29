@@ -1,5 +1,5 @@
 //@version=6
-indicator("RNASAKS Spot Accumulation + Breakout", overlay=true, max_labels_count=100)
+indicator("RNASAKS Spot Accumulation + Breakout [Confirmed]", overlay=true, max_labels_count=100)
 secret = input.string("SET_WEBHOOK_SECRET", "Webhook secret")
 rangeLen = input.int(20, "Range lookback", minval=5)
 rvolLen = input.int(20, "RVOL length", minval=5)
@@ -16,17 +16,29 @@ atrPct = atr/close
 atrBase = ta.sma(atrPct,50)
 compression = atrPct < atrBase
 expansion = atrPct > atrBase
-rvol = volume/ta.sma(volume,rvolLen)
+rvol = volume/math.max(ta.sma(volume,rvolLen),1)
 priorHigh = ta.highest(high,rangeLen)[1]
 priorLow = ta.lowest(low,rangeLen)[1]
 sweepReclaim = low < priorLow and close > priorLow and close > open
 breakout = close > priorHigh and rvol >= rvolMin and expansion
 retest = low <= priorHigh and close > priorHigh and close > open and rvol >= 1
 emaOK = close > ta.ema(close,emaLen)
-signal = barstate.isconfirmed and bias and emaOK and ((breakout and (compression[1] or expansion)) or sweepReclaim or retest)
+isExecTf = timeframe.period == "15" or timeframe.period == "60"
+signal = barstate.isconfirmed and isExecTf and bias and emaOK and ((breakout and (compression[1] or expansion)) or sweepReclaim or retest)
+swingLow = ta.lowest(low,10)[1]
+swingHigh = ta.highest(high,50)[1]
+riskPerUnit = close-swingLow
+rrTp1 = riskPerUnit > syminfo.mintick ? (swingHigh-close)/riskPerUnit : 0.0
+trendScore = bias and emaOK ? 1.0 : 0.0
+liqScore = sweepReclaim or retest ? 1.0 : breakout ? 0.7 : 0.0
+volScore = math.min(1.0,math.max(0.0,(rvol-0.8)/1.7))
+volatilityScore = expansion ? 1.0 : compression ? 0.5 : 0.0
+rrScore = math.min(1.0,math.max(0.0,rrTp1/2.0))
+rrOK = rrTp1 >= 1.5 and swingHigh > close
+score = math.round(30*trendScore+25*liqScore+15*volScore+10*volatilityScore+20*rrScore)
 plot(priorHigh,"Prior Range High",color=color.new(color.aqua,30))
 plot(ta.ema(close,emaLen),"EMA",color=color.orange)
-plotshape(signal,title="Confirmed setup",style=shape.labelup,location=location.belowbar,text="SPOT SETUP",color=color.green)
-payload = '{"auth":"' + secret + '","event_id":"' + syminfo.tickerid + '-' + timeframe.period + '-' + str.tostring(time_close) + '","exchange":"' + syminfo.prefix + '","ticker":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","event_type":"SETUP_READY","price":' + str.tostring(close) + ',"atr":' + str.tostring(atr) + ',"rvol":' + str.tostring(rvol) + ',"candle_time":' + str.tostring(int(time_close/1000)) + ',"received_time":' + str.tostring(int(timenow/1000)) + ',"confirmed":true,"metadata":{"htf_aligned":true,"trend_structure":1,"liquidity_retest":0.7,"volume_proxy":0.7,"volatility":0.8,"risk_reward":0.8,"rr_tp1":1.6,"overhead_supply":false,"illiquid":false,"news_block":false}}'
-if signal
+plotshape(signal and rrOK,title="Confirmed setup",style=shape.labelup,location=location.belowbar,text="SPOT SETUP",color=color.green)
+payload = '{"auth":"' + secret + '","event_id":"' + syminfo.tickerid + '-' + timeframe.period + '-' + str.tostring(time_close) + '","exchange":"' + syminfo.prefix + '","ticker":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","event_type":"SETUP_READY","price":' + str.tostring(close) + ',"atr":' + str.tostring(atr) + ',"rvol":' + str.tostring(rvol) + ',"candle_time":' + str.tostring(int(time_close/1000)) + ',"received_time":' + str.tostring(int(timenow/1000)) + ',"confirmed":true,"metadata":{"htf_aligned":' + str.tostring(bias) + ',"trend_structure":' + str.tostring(trendScore) + ',"liquidity_retest":' + str.tostring(liqScore) + ',"volume_proxy":' + str.tostring(volScore) + ',"volatility":' + str.tostring(volatilityScore) + ',"risk_reward":' + str.tostring(rrScore) + ',"rr_tp1":' + str.tostring(rrTp1) + ',"overhead_supply":' + str.tostring(not rrOK) + ',"illiquid":' + str.tostring(rvol < 0.5) + ',"news_block":false}}'
+if signal and rrOK and score >= 78
     alert(payload,alert.freq_once_per_bar_close)
