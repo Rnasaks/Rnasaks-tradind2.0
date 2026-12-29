@@ -19,7 +19,7 @@ def size_spot_position(equity: float, available_cash: float, entry: float, stop:
     risk_cash = equity * fraction
     per_unit_loss = entry-stop + entry*(fee_bps+slippage_bps+spread_bps)/10000 + stop*fee_bps/10000
     qty_risk = risk_cash / per_unit_loss
-    spendable = max(0, available_cash*(1-cash_buffer))
+    spendable = max(0, available_cash-equity*cash_buffer)
     qty_cash = spendable / (entry*(1+(fee_bps+slippage_bps+spread_bps)/10000))
     qty = max(0, min(qty_risk, qty_cash))
     notional = qty*entry
