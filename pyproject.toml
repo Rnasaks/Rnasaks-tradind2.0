@@ -1,0 +1,19 @@
+[project]
+name = "rnasaks-spot-intelligence"
+version = "1.0.0"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "fastapi==0.115.6",
+  "uvicorn[standard]==0.34.0",
+  "pydantic-settings==2.7.1",
+  "psycopg[binary]==3.2.3",
+  "ccxt==4.4.43",
+  "pandas==2.2.3",
+  "numpy==2.2.1",
+  "mplfinance==0.12.10b0",
+  "matplotlib==3.10.0",
+  "httpx==0.28.1"
+]
+
+[tool.vercel]
+entrypoint = "app.main:app"
