@@ -55,7 +55,7 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
             answer=f"Mode: STRICT_ANALYSIS_ONLY\nEvents: {total}\nOpen paper positions: {opened}\nLive execution: DISABLED"
         elif cmd=="/signals":
             rows=con.execute("SELECT symbol,event_type,score,status FROM rnasaks_events ORDER BY id DESC LIMIT 10").fetchall()
-            answer="Recent rnasaks_events:\n"+("\n".join(f"{r['symbol']} {r['event_type']} score={r['score']}" for r in rows) or "None")
+            answer="Recent events:\n"+("\n".join(f"{r['symbol']} {r['event_type']} score={r['score']}" for r in rows) or "None")
         elif cmd=="/perf":
             rows=con.execute("SELECT realized_pnl FROM rnasaks_paper_positions WHERE state='CLOSED' ORDER BY opened_at").fetchall()
             pnls=[float(r["realized_pnl"] or 0) for r in rows]
