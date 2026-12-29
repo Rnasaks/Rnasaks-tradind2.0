@@ -29,7 +29,7 @@ def open_paper_position(setup_hash,symbol,levels,quantity,opened_at):
         con.commit()
     finally: con.close()
 
-def mark_rnasaks_paper_positions(symbol,price,now):
+def mark_paper_positions(symbol,price,now):
     con=connect(); out=[]
     fee=settings.taker_fee_bps/10000
     friction=(settings.slippage_bps+settings.spread_bps)/10000
