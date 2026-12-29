@@ -21,6 +21,20 @@ def create_paper_entry(setup_hash,event):
             return {"created":False,"reason":"MAX_CONCURRENT_POSITIONS"}
         if any(r["symbol"]==event.ticker for r in rows):
             return {"created":False,"reason":"SYMBOL_ALREADY_OPEN"}
+        recent=_run(con,"SELECT realized_pnl FROM rnasaks_paper_positions WHERE state='CLOSED' ORDER BY opened_at DESC LIMIT 3").fetchall()
+        loss_streak=0
+        for trade in recent:
+            if float(trade["realized_pnl"] or 0)<0: loss_streak+=1
+            else: break
+        if loss_streak>=3:
+            return {"created":False,"reason":"THREE_CONSECUTIVE_LOSSES_CIRCUIT_BREAKER"}
+        closed=_run(con,"SELECT realized_pnl FROM rnasaks_paper_positions WHERE state='CLOSED' ORDER BY opened_at").fetchall()
+        curve=float(settings.paper_equity_usdt); peak=curve; max_drawdown=0.0
+        for trade in closed:
+            curve+=float(trade["realized_pnl"] or 0)
+            peak=max(peak,curve)
+            max_drawdown=min(max_drawdown,curve/peak-1 if peak else 0)
+        drawdown_scale=.5 if max_drawdown<=-.05 else 1.0
         base=base_asset(event.ticker)
         stop=float(event.metadata.get("structural_stop",event.price-1.5*event.atr))
         if stop<=0 or stop>=event.price:
@@ -35,7 +49,7 @@ def create_paper_entry(setup_hash,event):
         corr_scale=.5 if same_cluster else 1.0
         plan=size_spot_position(equity,available,event.price,stop,
           base_risk=settings.risk_fraction,vol_scale=vol_scale,
-          correlation_scale=corr_scale,drawdown_scale=1.0,
+          correlation_scale=corr_scale,drawdown_scale=drawdown_scale,
           cash_buffer=settings.cash_buffer_fraction,
           fee_bps=settings.taker_fee_bps,slippage_bps=settings.slippage_bps,
           spread_bps=settings.spread_bps)
