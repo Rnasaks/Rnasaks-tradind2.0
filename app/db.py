@@ -50,9 +50,10 @@ def record_event(event_id,setup_hash,symbol,event_type,candle_time,received_at,p
                 cur.execute("SELECT value FROM kv WHERE key='paused'")
                 paused=cur.fetchone()
                 if paused and paused["value"]=="true": return False
-                cur.execute("SELECT 1 FROM events WHERE setup_hash=%s AND received_at >= %s LIMIT 1",
-                            (setup_hash,received_at-cooldown_seconds))
-                if cur.fetchone(): return False
+                if event_type=="SETUP_READY":
+                    cur.execute("SELECT 1 FROM events WHERE setup_hash=%s AND event_type='SETUP_READY' AND received_at >= %s LIMIT 1",
+                                (setup_hash,received_at-cooldown_seconds))
+                    if cur.fetchone(): return False
                 cur.execute("""INSERT INTO events(event_id,setup_hash,symbol,event_type,candle_time,received_at,payload,score)
                     VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(event_id) DO NOTHING""",
                     (event_id,setup_hash,symbol,event_type,candle_time,received_at,json.dumps(payload),score))
@@ -62,9 +63,10 @@ def record_event(event_id,setup_hash,symbol,event_type,candle_time,received_at,p
         con.execute("DELETE FROM events WHERE received_at < ?",(received_at-ttl_seconds,))
         paused=con.execute("SELECT value FROM kv WHERE key='paused'").fetchone()
         if paused and paused["value"]=="true": return False
-        recent=con.execute("SELECT 1 FROM events WHERE setup_hash=? AND received_at>=? LIMIT 1",
-                           (setup_hash,received_at-cooldown_seconds)).fetchone()
-        if recent: return False
+        if event_type=="SETUP_READY":
+            recent=con.execute("SELECT 1 FROM events WHERE setup_hash=? AND event_type='SETUP_READY' AND received_at>=? LIMIT 1",
+                               (setup_hash,received_at-cooldown_seconds)).fetchone()
+            if recent: return False
         con.execute("INSERT INTO events(event_id,setup_hash,symbol,event_type,candle_time,received_at,payload,score) VALUES(?,?,?,?,?,?,?,?)",
                     (event_id,setup_hash,symbol,event_type,candle_time,received_at,json.dumps(payload),score))
         con.commit()
