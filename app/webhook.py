@@ -2,7 +2,7 @@ import hmac,time,hashlib
 from fastapi import APIRouter,HTTPException
 from pydantic import BaseModel,Field
 from app.config import settings
-from app.db import record_event
+from app.db import record_event,setup_is_approved
 from app.quant import score_setup
 from app.market import crosscheck_tv_close
 from app.notifications import send_setup_alert,send_lifecycle,send_text
@@ -38,8 +38,8 @@ def tradingview_webhook(event:TradingViewEvent):
         raise HTTPException(409,"Delayed candle event rejected")
     if event.exchange.upper()!="BINANCE": raise HTTPException(422,"Only Binance Spot alerts accepted")
     if event.timeframe not in {"15","60"}: raise HTTPException(422,"Only 15m and 1h execution alerts accepted")
-    if event.event_type not in {"SETUP_READY","ENTRY_TRIGGERED","TP1_HIT","TP2_HIT","TP3_HIT","SL_INVALIDATED","MANUAL_EXIT"}:
-        raise HTTPException(422,"Unsupported event type")
+    allowed={"SETUP_READY","ENTRY_TRIGGERED","TP1_HIT","TP2_HIT","TP3_HIT","SL_INVALIDATED","MANUAL_EXIT"}
+    if event.event_type not in allowed: raise HTTPException(422,"Unsupported event type")
     try:
         crosscheck_tv_close(event.ticker,event.timeframe,event.candle_time,event.price)
     except Exception as exc:
@@ -51,21 +51,21 @@ def tradingview_webhook(event:TradingViewEvent):
     result=score_setup(meta,settings.min_confluence_score)
     inserted=record_event(event.event_id,setup_hash,event.ticker,event.event_type,event.candle_time,now,
                           event.model_dump(exclude={"auth"}),result.total)
-    if not inserted:
-        return {"status":"DUPLICATE_OR_COOLDOWN","score":result.total}
+    if not inserted: return {"status":"DUPLICATE_OR_PAUSED","score":result.total}
     if event.event_type=="SETUP_READY":
-        if result.accepted:
-            notification=send_setup_alert(event,result.total,result.components,setup_hash)
-        else:
-            notification={"sent":False,"reason":"CONFLUENCE_REJECTED","details":result.reasons}
+        notification=send_setup_alert(event,result.total,result.components,setup_hash) if result.accepted else {
+            "sent":False,"reason":"CONFLUENCE_REJECTED","details":result.reasons}
     elif event.event_type=="ENTRY_TRIGGERED":
-        paper=create_paper_entry(setup_hash,event)
-        if paper["created"]:
-            mark_paper_positions(event.ticker,event.price,now)
-            notification=send_lifecycle(event.event_type,event.ticker,event.timeframe,event.price,setup_hash)
-            notification["paper_position"]=paper
+        if not setup_is_approved(setup_hash,settings.min_confluence_score):
+            notification=send_text(f"<b>PAPER ENTRY BLOCKED</b>\nNo previously approved setup for {event.ticker}.")
         else:
-            notification=send_text(f"<b>PAPER ENTRY BLOCKED</b>\\n{event.ticker}: {paper['reason']}\\nNo exchange order placed.")
+            paper=create_paper_entry(setup_hash,event)
+            if paper["created"]:
+                mark_paper_positions(event.ticker,event.price,now)
+                notification=send_lifecycle(event.event_type,event.ticker,event.timeframe,event.price,setup_hash)
+                notification["paper_position"]=paper
+            else:
+                notification=send_text(f"<b>PAPER ENTRY BLOCKED</b>\n{event.ticker}: {paper['reason']}\nNo exchange order placed.")
     else:
         mark_paper_positions(event.ticker,event.price,now)
         notification=send_lifecycle(event.event_type,event.ticker,event.timeframe,event.price,setup_hash)
