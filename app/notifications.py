@@ -6,7 +6,7 @@ def tradingview_url(exchange,ticker):
     return "https://www.tradingview.com/chart/?symbol="+quote(f"{exchange}:{ticker}",safe="")
 
 def send_text(text,keyboard=None):
-    if not settings.telegram_bot_token or not settings.telegram_chat_id: return {"sent":False,"reason":"telegram_not_configured"}
+    if not settings.telegram_bot_token or not settings.telegram_target_chat_id: return {"sent":False,"reason":"telegram_not_configured"}
     payload={"chat_id":settings.telegram_chat_id,"text":text,"parse_mode":"HTML","disable_web_page_preview":True}
     if keyboard: payload["reply_markup"]={"inline_keyboard":keyboard}
     r=httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",json=payload,timeout=15)
