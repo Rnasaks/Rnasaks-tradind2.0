@@ -5,7 +5,9 @@ from app.config import settings
 from app.db import record_event
 from app.quant import score_setup,setup_fingerprint
 from app.market import crosscheck_tv_close
-from app.notifications import send_setup_alert,send_lifecycle
+from app.notifications import send_setup_alert,send_lifecycle,send_text
+from app.portfolio import create_paper_entry
+from app.lifecycle import mark_paper_positions
 
 router=APIRouter()
 
@@ -38,7 +40,7 @@ def tradingview_webhook(event:TradingViewEvent):
     except Exception as exc: raise HTTPException(409,f"Public OHLCV cross-check failed: {exc}")
     meta=dict(event.metadata); meta["confirmed"]=event.confirmed
     result=score_setup(meta,settings.min_confluence_score)
-    setup_hash=setup_fingerprint(event.ticker,event.timeframe,event.candle_time,event.event_type)
+    setup_id=str(meta.get("setup_id") or f"{event.ticker}-{event.timeframe}-{event.candle_time}")[:180]\n    setup_hash=setup_fingerprint(event.ticker,event.timeframe,int.from_bytes(setup_id.encode()[:8].ljust(8,b"\\0"),"big"),"SETUP")
     accepted=record_event(event.event_id,setup_hash,event.ticker,event.event_type,event.candle_time,now,
       event.model_dump(exclude={"auth"}),result.total)
     if not accepted: return {"status":"DUPLICATE_OR_COOLDOWN","score":result.total}
