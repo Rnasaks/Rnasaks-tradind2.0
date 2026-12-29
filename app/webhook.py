@@ -50,7 +50,7 @@ def tradingview_webhook(event:TradingViewEvent):
     setup_hash=hashlib.sha256(setup_id.encode()).hexdigest()
     result=score_setup(meta,settings.min_confluence_score)
     inserted=record_event(event.event_id,setup_hash,event.ticker,event.event_type,event.candle_time,now,
-                          event.model_dump(exclude={"auth"}),result.total)
+                          event.model_dump(exclude={"auth"}),result.total,status=("APPROVED" if event.event_type=="SETUP_READY" and result.accepted else "REJECTED" if event.event_type=="SETUP_READY" else "LIFECYCLE"))
     if not inserted: return {"status":"DUPLICATE_OR_PAUSED","score":result.total}
     if event.event_type=="SETUP_READY":
         notification=send_setup_alert(event,result.total,result.components,setup_hash) if result.accepted else {
