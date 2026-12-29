@@ -43,7 +43,7 @@ def connect():
     con.commit()
     return con
 
-def record_event(event_id,setup_hash,symbol,event_type,candle_time,received_at,payload,score,cooldown_seconds=21600):
+def record_event(event_id,setup_hash,symbol,event_type,candle_time,received_at,payload,score,status="RECEIVED",cooldown_seconds=21600):
     con=connect()
     try:
         if DATABASE_URL:
@@ -56,9 +56,9 @@ def record_event(event_id,setup_hash,symbol,event_type,candle_time,received_at,p
                     cur.execute("""SELECT 1 FROM events WHERE setup_hash=%s AND event_type='SETUP_READY'
                       AND received_at >= %s LIMIT 1""",(setup_hash,received_at-cooldown_seconds))
                     if cur.fetchone(): return False
-                cur.execute("""INSERT INTO events(event_id,setup_hash,symbol,event_type,candle_time,received_at,payload,score)
-                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(event_id) DO NOTHING""",
-                  (event_id,setup_hash,symbol,event_type,candle_time,received_at,json.dumps(payload),score))
+                cur.execute("""INSERT INTO events(event_id,setup_hash,symbol,event_type,candle_time,received_at,payload,score,status)
+                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(event_id) DO NOTHING""",
+                  (event_id,setup_hash,symbol,event_type,candle_time,received_at,json.dumps(payload),score,status))
                 inserted=cur.rowcount==1
             con.commit()
             return inserted
@@ -69,8 +69,8 @@ def record_event(event_id,setup_hash,symbol,event_type,candle_time,received_at,p
             recent=con.execute("""SELECT 1 FROM events WHERE setup_hash=? AND event_type='SETUP_READY'
               AND received_at>=? LIMIT 1""",(setup_hash,received_at-cooldown_seconds)).fetchone()
             if recent: return False
-        con.execute("""INSERT INTO events(event_id,setup_hash,symbol,event_type,candle_time,received_at,payload,score)
-          VALUES(?,?,?,?,?,?,?,?)""",(event_id,setup_hash,symbol,event_type,candle_time,received_at,json.dumps(payload),score))
+        con.execute("""INSERT INTO events(event_id,setup_hash,symbol,event_type,candle_time,received_at,payload,score,status)
+          VALUES(?,?,?,?,?,?,?,?,?)""",(event_id,setup_hash,symbol,event_type,candle_time,received_at,json.dumps(payload),score,status))
         con.commit()
         return True
     except Exception as exc:
@@ -83,9 +83,9 @@ def setup_is_approved(setup_hash,threshold):
     try:
         if DATABASE_URL:
             row=con.execute("""SELECT 1 FROM events WHERE setup_hash=%s AND event_type='SETUP_READY'
-              AND score >= %s LIMIT 1""",(setup_hash,threshold)).fetchone()
+              AND status='APPROVED' AND score >= %s LIMIT 1""",(setup_hash,threshold)).fetchone()
         else:
             row=con.execute("""SELECT 1 FROM events WHERE setup_hash=? AND event_type='SETUP_READY'
-              AND score >= ? LIMIT 1""",(setup_hash,threshold)).fetchone()
+              AND status='APPROVED' AND score >= ? LIMIT 1""",(setup_hash,threshold)).fetchone()
         return row is not None
     finally: con.close()
