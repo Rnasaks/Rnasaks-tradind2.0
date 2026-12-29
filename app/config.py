@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     scan_timeframes:str="1d,4h,1h,15m"
     min_confluence_score:int=78
     max_webhook_age_seconds:int=180
+    paper_equity_usdt:float=10000
     risk_fraction:float=.005
     max_risk_fraction:float=.01
     max_open_paper_positions:int=5
