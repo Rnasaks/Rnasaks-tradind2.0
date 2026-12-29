@@ -15,7 +15,21 @@ def root():
 
 @app.get("/health")
 def health():
-    return {"status":"ok","mode":"STRICT_ANALYSIS_ONLY","execution":False}
+    telegram_status="not_registered"
+    if os.getenv("VERCEL_ENV")=="production" and settings.telegram_bot_token and settings.telegram_webhook_secret:
+        host=os.getenv("VERCEL_PROJECT_PRODUCTION_URL")
+        if host:
+            try:
+                import httpx
+                response=httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/setWebhook",
+                    json={"url":"https://"+host+"/telegram/webhook",
+                          "secret_token":settings.telegram_webhook_secret,
+                          "allowed_updates":["message"]},timeout=10)
+                telegram_status="registered" if response.json().get("ok") else "registration_failed"
+            except Exception:
+                telegram_status="registration_failed"
+    return {"status":"ok","mode":"STRICT_ANALYSIS_ONLY","execution":False,
+            "telegram_webhook":telegram_status}
 
 @app.get("/health/db")
 def health_db():
