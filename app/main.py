@@ -13,13 +13,19 @@ def root():
     return {"name":"RNASAKS Spot Intelligence","mode":"STRICT_ANALYSIS_ONLY",
             "database":"Neon PostgreSQL required on Vercel","execution":False}
 
-@app.on_event("startup")
-def startup():
-    con=connect(); con.close()
-
 @app.get("/health")
 def health():
     return {"status":"ok","mode":"STRICT_ANALYSIS_ONLY","execution":False}
+
+@app.get("/health/db")
+def health_db():
+    try:
+        con=connect()
+        con.execute("SELECT 1").fetchone()
+        con.close()
+        return {"status":"connected","provider":"Neon PostgreSQL" if (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or os.getenv("NEON_DATABASE_URL")) else "local SQLite"}
+    except Exception as exc:
+        return {"status":"error","error_type":type(exc).__name__,"detail":str(exc)[:300]}
 
 @app.get("/cron/scan")
 def cron_scan(authorization:str|None=Header(default=None)):
