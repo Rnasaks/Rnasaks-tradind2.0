@@ -14,7 +14,13 @@ def _frame_metrics(df):
     volume = df["Volume"]
     ema50 = close.ewm(span=50, adjust=False).mean()
     ema200 = close.ewm(span=200, adjust=False).mean()
-    atr = (high - low).rolling(14).mean().iloc[-1]
+    previous_close = close.shift(1)
+    true_range = pd.concat([
+        high - low,
+        (high - previous_close).abs(),
+        (low - previous_close).abs(),
+    ], axis=1).max(axis=1)
+    atr = true_range.ewm(alpha=1/14, adjust=False).mean().iloc[-1]
     atr_pct = float(atr / close.iloc[-1]) if close.iloc[-1] else 0.0
     avg_volume = float(volume.rolling(20).mean().iloc[-1])
     rvol = float(volume.iloc[-1] / avg_volume) if avg_volume > 0 else 0.0
