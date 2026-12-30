@@ -26,8 +26,8 @@ def score_setup(meta:dict,threshold:int=78)->Score:
                        ("funding_oi_block","FUNDING_OI_EXTREME")):
         if meta.get(key) is True: reasons.append(reason)
     # Unknown external data is explicitly visible; it is not silently treated as safe.
-    missing=[name for name in ("dominance_context_status","funding_oi_context_status","news_context_status")
+    missing=[name for name in ("dominance_context_status","funding_oi_context_status")
              if meta.get(name,"UNKNOWN")!="VERIFIED"]
-    if missing: reasons.append("CONTEXT_UNVERIFIED:"+",".join(missing))
+    if missing: reasons.append("CONTEXT_UNVERIFIED:"+",".join(missing))\n    if meta.get("news_context_status","UNVERIFIED")!="VERIFIED": reasons.append("NEWS_UNLOCK_CONTEXT_UNVERIFIED")
     if total<threshold: reasons.append("SCORE_BELOW_THRESHOLD")
     return Score(total,parts,not reasons,reasons)
