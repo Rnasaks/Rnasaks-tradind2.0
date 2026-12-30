@@ -150,14 +150,23 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
                     "Paper results only; not independently validated.")
         elif cmd=="/scan":
             con.close()
-            report=_scan_report(settings.scan_top_n)
-            candidates=report["candidates"]
-            lines=[f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
-                   for r in candidates[:10]]
-            answer=(f"Top USDT Spot scan: {report['symbols_scanned']} pairs\n"
-                    f"Qualified diagnostics: {len(candidates)}\n"
-                    + ("\n".join(lines) if lines else "No candidates passed filters.")
-                    + "\nDiagnostics only; no buy/sell signal or order.")
+            try:
+                report=_scan_report(settings.scan_top_n)
+                candidates=report["candidates"]
+                lines=[f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
+                       for r in candidates[:10]]
+                answer=(f"RNASAKS ADVANCED SCANNER\\nTop USDT Spot scan: {report['symbols_scanned']} pairs\\n"
+                        f"Qualified diagnostics: {len(candidates)}\\n"
+                        + ("\\n".join(lines) if lines else "No candidates passed filters.")
+                        + "\\nDiagnostics only; no buy/sell signal or order.")
+            except Exception as exc:
+                import logging
+                logging.exception("Telegram /scan failed")
+                detail=str(exc).splitlines()[0][:180]
+                answer=("SCAN TEMPORARILY UNAVAILABLE\\n"
+                        "Market data provider returned an error. No scan results were generated.\\n"
+                        f"Technical detail: {type(exc).__name__}: {detail}\\n"
+                        "Please wait and retry /scan. No orders were placed.")
         elif cmd in {"/pause","/resume"}:
             value="true" if cmd=="/pause" else "false"
             if os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or os.getenv("NEON_DATABASE_URL"):
