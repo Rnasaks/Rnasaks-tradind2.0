@@ -13,7 +13,11 @@ htf1dFast = request.security(syminfo.tickerid,"D",ta.ema(close,50)[1],lookahead=
 htf1dSlow = request.security(syminfo.tickerid,"D",ta.ema(close,200)[1],lookahead=barmerge.lookahead_on)
 htf4hSlopeUp = request.security(syminfo.tickerid,"240",ta.ema(close,50)[1] > ta.ema(close,50)[2],lookahead=barmerge.lookahead_on)
 htf1dSlopeUp = request.security(syminfo.tickerid,"D",ta.ema(close,50)[1] > ta.ema(close,50)[2],lookahead=barmerge.lookahead_on)
+htf1hClose = request.security(syminfo.tickerid,"60",close[1],lookahead=barmerge.lookahead_on)
+htf1hFast = request.security(syminfo.tickerid,"60",ta.ema(close,50)[1],lookahead=barmerge.lookahead_on)
+htf1hSlow = request.security(syminfo.tickerid,"60",ta.ema(close,200)[1],lookahead=barmerge.lookahead_on)
 bias = htf4hFast > htf4hSlow and htf1dFast > htf1dSlow and htf4hSlopeUp and htf1dSlopeUp
+executionTrend1h = htf1hClose > htf1hFast and htf1hFast > htf1hSlow
 
 atr = ta.atr(atrLen)
 atrPct = atr/close
@@ -34,12 +38,25 @@ usdtDomEma = request.security("CRYPTOCAP:USDT.D", timeframe.period, ta.ema(close
 dominanceVerified = not na(btcDom) and not na(usdtDom) and not na(usdtDomEma)
 dominanceBlock = dominanceVerified and usdtDom > usdtDomEma
 
-swingLow = ta.lowest(low,10)[1]
-macroSupply = request.security(syminfo.tickerid,"D",ta.highest(high,50)[1],lookahead=barmerge.lookahead_on)
-riskPerUnit = close-swingLow
-overheadSupply = not na(macroSupply) and macroSupply > close
-rrTp1 = riskPerUnit > syminfo.mintick ? (overheadSupply ? (macroSupply-close)/riskPerUnit : 3.0) : 0.0
-trendScore = bias and emaOK ? 1.0 : 0.0
+// Match Python structural_risk_reward(): strict 2-left/2-right pivots
+// within the latest 120 closed execution candles. Select newest valid stop
+// and nearest overhead pivot high. Never synthesize a target.
+float structuralStopNow = na
+float structuralTp1Now = na
+if bar_index >= 124
+    for offset = 0 to 119
+        int p = offset + 2
+        bool pivotLow = low[p] < low[p+1] and low[p] < low[p+2] and low[p] < low[p-1] and low[p] < low[p-2]
+        bool pivotHigh = high[p] > high[p+1] and high[p] > high[p+2] and high[p] > high[p-1] and high[p] > high[p-2]
+        float stopDistanceAtr = (close - low[p]) / atr
+        if pivotLow and na(structuralStopNow) and low[p] < close and stopDistanceAtr >= 0.25 and stopDistanceAtr <= 3.0
+            structuralStopNow := low[p]
+        if pivotHigh and high[p] > close and (na(structuralTp1Now) or high[p] < structuralTp1Now)
+            structuralTp1Now := high[p]
+riskPerUnit = close - structuralStopNow
+overheadSupply = not na(structuralTp1Now)
+rrTp1 = not na(structuralStopNow) and overheadSupply and riskPerUnit > syminfo.mintick ? (structuralTp1Now-close)/riskPerUnit : 0.0
+trendScore = bias and executionTrend1h ? 1.0 : 0.0
 liqScore = sweepReclaim or retest ? 1.0 : breakout ? 0.7 : 0.0
 volScore = math.min(1.0,math.max(0.0,(rvol-0.8)/1.7))
 volatilityScore = expansion ? 1.0 : compression ? 0.5 : 0.0
@@ -63,7 +80,7 @@ var string activeSetupId = ""
 f_payload(string eventType, string setupId, float px, float stopPx, float rrValue, int scoreValue) =>
     '{"auth":"' + secret + '","event_id":"' + syminfo.tickerid + '-' + timeframe.period + '-' + eventType + '-' + setupId + '","exchange":"' + syminfo.prefix + '","ticker":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","event_type":"' + eventType + '","price":' + str.tostring(px) + ',"atr":' + str.tostring(atr) + ',"rvol":' + str.tostring(rvol) + ',"candle_time":' + str.tostring(int(time_close/1000)) + ',"received_time":' + str.tostring(int(timenow/1000)) + ',"confirmed":true,"metadata":{"htf_aligned":' + str.tostring(bias) + ',"trend_structure":' + str.tostring(trendScore) + ',"liquidity_retest":' + str.tostring(liqScore) + ',"volume_proxy":' + str.tostring(volScore) + ',"volatility":' + str.tostring(volatilityScore) + ',"risk_reward":' + str.tostring(rrScore) + ',"rr_tp1":' + str.tostring(rrValue) + ',"structural_stop":' + str.tostring(stopPx) + ',"target1":' + str.tostring(target1) + ',"target2":' + str.tostring(target2) + ',"target3":' + str.tostring(target3) + ',"overhead_supply":' + str.tostring(overheadSupply and rrTp1 < 1.5) + ',"illiquid":' + str.tostring(rvol < 0.5) + ',"dominance_block":' + str.tostring(dominanceBlock) + ',"dominance_context_status":"' + (dominanceVerified ? "VERIFIED" : "UNVERIFIED") + '","news_context_status":"UNVERIFIED","news_block":false,"setup_id":"' + setupId + '"}}'
 
-newSetup = barstate.isconfirmed and isExecTf and not setupActive and bias and emaOK and
+newSetup = barstate.isconfirmed and isExecTf and not setupActive and bias and executionTrend1h and
      ((breakout and (compression[1] or expansion)) or sweepReclaim or retest) and rrOK and score >= 78
 
 if newSetup
@@ -73,9 +90,9 @@ if newSetup
     tp2Done := false
     setupTrigger := (breakout or retest) ? priorHigh : high
     entryPrice := close
-    structuralStop := swingLow
-    float unitRisk = math.max(entryPrice-structuralStop,atr)
-    target1 := entryPrice + unitRisk*1.5
+    structuralStop := structuralStopNow
+    float unitRisk = entryPrice-structuralStop
+    target1 := structuralTp1Now
     target2 := entryPrice + unitRisk*2.5
     target3 := entryPrice + unitRisk*3.5
     setupBar := bar_index
@@ -105,5 +122,7 @@ if barstate.isconfirmed and setupActive and entered
         setupActive := false
 
 plot(priorHigh,"Prior Range High",color=color.new(color.aqua,30))
+plot(structuralStopNow,"Confirmed Structural Stop",color=color.red)
+plot(structuralTp1Now,"Confirmed Structural TP1",color=color.lime)
 plot(ta.ema(close,emaLen),"EMA",color=color.orange)
 plotshape(newSetup,title="Confirmed setup",style=shape.labelup,location=location.belowbar,text="SPOT SETUP",color=color.green)
