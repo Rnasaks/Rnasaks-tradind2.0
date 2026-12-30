@@ -6,12 +6,12 @@ from tools.compare_tradingview_export import calculate_python_contract, compare_
 
 def sample_export():
     n = 230
-    close = np.linspace(100.0, 110.0, n)
+    close = 100.0 + np.sin(np.arange(n) * 0.12) * 1.2
     raw = pd.DataFrame({
         "time": pd.date_range("2026-01-01", periods=n, freq="15min"),
         "open": close - 0.1,
-        "high": close + 0.8 + (np.arange(n) % 5) * 0.03,
-        "low": close - 0.7 - (np.arange(n) % 3) * 0.02,
+        "high": close + 1.2 + (np.arange(n) % 5) * 0.03,
+        "low": close - 1.2 - (np.arange(n) % 3) * 0.02,
         "close": close,
         "volume": 1000.0 + (np.arange(n) % 7) * 25.0,
     })
