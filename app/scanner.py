@@ -54,6 +54,26 @@ def _frame_metrics(df):
     }
 
 
+def _execution_patterns(frame, metrics):
+    """Canonical 15m patterns; all reference levels exclude the current candle."""
+    last = frame.iloc[-1]
+    prior_high, prior_low = metrics["prior_high"], metrics["prior_low"]
+    close = float(last["Close"])
+    open_ = float(last["Open"])
+    low = float(last["Low"])
+    sweep_reclaim = low < prior_low and close > prior_low and close > open_
+    breakout = close > prior_high and metrics["rvol"] >= 1.5 and metrics["expansion"]
+    retest = (
+        low <= prior_high and close > prior_high and close > open_
+        and metrics["rvol"] >= 1.0
+    )
+    return {
+        "sweep_reclaim": bool(sweep_reclaim),
+        "breakout": bool(breakout),
+        "retest": bool(retest),
+    }
+
+
 def analyze_symbol(symbol):
     # Fetch independent timeframes concurrently. The shared provider client still
     # applies a global request-spacing limit and per-host cooldowns.
@@ -71,21 +91,11 @@ def analyze_symbol(symbol):
     # Canonical HTF rule: 1D + 4H EMA50>EMA200 and EMA50 rising.
     # 1H execution trend is a separate gate, matching the Pine contract.
     htf_strict = htf
-    last = frames["15m"].iloc[-1]
-    low = m15["prior_low"]
-    sweep_reclaim = (
-        float(last["Low"]) < low
-        and float(last["Close"]) > low
-        and float(last["Close"]) > float(last["Open"])
-    )
     # Execution patterns use the same 15m prior-20-bar levels as Pine.
-    breakout = m15["close"] > m15["prior_high"] and m15["rvol"] >= 1.5 and m15["expansion"]
-    retest = (
-        float(last["Low"]) <= m15["prior_high"]
-        and m15["close"] > m15["prior_high"]
-        and m15["close"] > float(last["Open"])
-        and m15["rvol"] >= 1.0
-    )
+    patterns = _execution_patterns(frames["15m"], m15)
+    sweep_reclaim = patterns["sweep_reclaim"]
+    breakout = patterns["breakout"]
+    retest = patterns["retest"]
     atr_pct = m15["atr_pct"]
     volatility_ok = 0.002 <= atr_pct <= 0.04
     trend_score = 1.0 if htf and h1["trend_up"] else 0.0
