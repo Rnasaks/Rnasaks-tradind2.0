@@ -34,13 +34,13 @@ Python tests load this same fixture file and compare actual outputs with its exp
 
 1. Open `tradingview/spot_accumulation_breakout.pine` in Pine Editor and compile it in TradingView.
 2. Load the exact fixture OHLCV sequence on a 15m chart, preserving candle order and closed-candle state. If direct fixture injection is unavailable, export chart data and record the exact symbol/timeframe/timestamp mapping before comparing; do not substitute unrelated live bars.
-3. Export the Pine values for priorHigh, priorLow, ATR, RVOL, expansion, breakout, retest, sweepReclaim, structuralStopNow, structuralTp1Now and rrTp1.
+3. Export the Pine values from the TradingView Data Window / chart-data export. The Pine source now exposes `PARITY` series for priorLow, ATR14, ATR%, ATR baseline, RVOL20, ATR expansion, breakout, retest, sweep-reclaim, HTF bias, 1H execution trend, R:R, score, R:R gate, and dominance status/block. Existing visible plots expose priorHigh, structural stop and TP1.
 4. Compare exported values against the fixture and Python outputs. Record any difference with candle timestamp, expected value, Pine value and Python value.
 5. Do not enable production alerts or claim full parity until every mismatch is explained and Pine compilation plus exported-bar comparison are independently verified.
 
 ## Known release blockers
 
-- Pine has not been compiled in TradingView by this workflow.
+- Pine has not been compiled in TradingView by this workflow. The new Data Window parity series are source changes only until TradingView compilation and export are confirmed.
 - No TradingView-exported golden-fixture comparison is attached; zero Pine/Python mismatches have **not** been demonstrated.
 - Pine and Python external context are not equivalent: Python requires verified funding/OI and dominance; Pine does not have a matching funding/OI provider. Final candidate eligibility is therefore not fully parity-equivalent.
 - 1H `request.security` behavior at 15m versus 1h chart boundaries still requires exported-bar verification.
