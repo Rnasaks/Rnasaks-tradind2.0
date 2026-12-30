@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: rnasaks-advanced-scanner
+    runtime: python
+    plan: free
+    region: singapore
+    branch: render-free-advanced-scanner
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: SCAN_TOP_N
+        value: "50"
+      - key: SCAN_TIMEFRAMES
+        value: "1d,4h,1h,15m"
+      - key: MIN_CONFLUENCE_SCORE
+        value: "78"
+      - key: DATABASE_PATH
+        value: /tmp/rnasaks_advanced_scanner.db
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: CRON_SECRET
+        sync: false
