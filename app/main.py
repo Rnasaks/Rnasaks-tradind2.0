@@ -1,4 +1,5 @@
 import os
+import asyncio
 from fastapi import FastAPI, Header, HTTPException, Request
 from app.webhook import router
 from app.db import connect
@@ -9,6 +10,7 @@ app=FastAPI(title="RNASAKS Advanced Scanner",version="1.2.0")
 app.include_router(router)
 
 telegram_registration_status="not_configured"
+telegram_menu_status="not_configured"
 
 
 @app.on_event("startup")
@@ -37,7 +39,31 @@ def register_render_telegram_webhook():
                   "allowed_updates":["message"]},timeout=15)
         response.raise_for_status()
         telegram_registration_status="registered" if response.json().get("ok") else "registration_failed"
-        print(f"Telegram webhook {telegram_registration_status}; bot=@{bot.get('result',{}).get('username','unknown')}")
+        commands = [
+            {"command":"start","description":"Start the Advanced Scanner"},
+            {"command":"help","description":"Show available commands"},
+            {"command":"status","description":"Service and scanner status"},
+            {"command":"signals","description":"Recent analysis events"},
+            {"command":"perf","description":"Paper-trading performance"},
+            {"command":"scan","description":"Scan top 50 USDT Spot pairs"},
+            {"command":"pause","description":"Pause scanner event intake"},
+            {"command":"resume","description":"Resume scanner event intake"},
+            {"command":"tune","description":"Show runtime configuration policy"},
+        ]
+        menu_response=httpx.post(
+            f"https://api.telegram.org/bot{settings.telegram_bot_token}/setMyCommands",
+            json={"commands":commands},timeout=15,
+        )
+        menu_response.raise_for_status()
+        menu_ok=bool(menu_response.json().get("ok"))
+        button_response=httpx.post(
+            f"https://api.telegram.org/bot{settings.telegram_bot_token}/setChatMenuButton",
+            json={"menu_button":{"type":"commands"}},timeout=15,
+        )
+        button_response.raise_for_status()
+        global telegram_menu_status
+        telegram_menu_status="registered" if menu_ok and button_response.json().get("ok") else "registration_failed"
+        print(f"Telegram webhook {telegram_registration_status}; command menu {telegram_menu_status}; bot=@{bot.get('result',{}).get('username','unknown')}")
     except Exception as exc:
         telegram_registration_status=f"registration_failed:{type(exc).__name__}"
         print(f"Telegram webhook registration failed: {type(exc).__name__}")
@@ -79,7 +105,8 @@ def root():
 @app.get("/health")
 def health():
     return {"status":"ok","mode":"STRICT_ANALYSIS_ONLY","execution":False,
-            "telegram_webhook":telegram_registration_status}
+            "telegram_webhook":telegram_registration_status,
+            "telegram_command_menu":telegram_menu_status}
 
 
 @app.get("/health/db")
@@ -119,8 +146,10 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
     cmd=incoming.split()[0].split("@")[0].lower() if incoming else ""
     con=connect()
     try:
-        if cmd=="/start":
-            answer="RNASAKS Spot Intelligence\nAnalysis-only | Cash Spot | No exchange execution\n/status /signals /perf /scan /pause /resume /tune"
+        if cmd in {"/start","/help"}:
+            answer=("RNASAKS ADVANCED SCANNER\n"
+                    "Analysis-only | Binance Spot public data | No exchange execution\n"
+                    "/status /signals /perf /scan /pause /resume /tune")
         elif cmd=="/status":
             total=con.execute("SELECT COUNT(*) AS n FROM rnasaks_events").fetchone()["n"]
             opened=con.execute("SELECT COUNT(*) AS n FROM rnasaks_paper_positions WHERE state='OPEN'").fetchone()["n"]
@@ -151,7 +180,10 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
         elif cmd=="/scan":
             con.close()
             try:
-                report=_scan_report(settings.scan_top_n)
+                report=await asyncio.wait_for(
+                    asyncio.to_thread(_scan_report, settings.scan_top_n),
+                    timeout=150,
+                )
                 candidates=report["candidates"]
                 lines=[f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
                        for r in candidates[:10]]
@@ -185,8 +217,12 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
         except Exception:
             pass
     import httpx
-    httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",
-               json={"chat_id":settings.telegram_target_chat_id,"text":answer},timeout=15).raise_for_status()
+    async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
+        response=await client.post(
+            f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",
+            json={"chat_id":settings.telegram_target_chat_id,"text":answer},
+        )
+        response.raise_for_status()
     return {"ok":True}
 
 
