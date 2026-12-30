@@ -7,7 +7,7 @@ from app.quant import score_setup
 from app.market import crosscheck_tv_close
 from app.notifications import send_setup_alert,send_lifecycle,send_text
 from app.portfolio import create_paper_entry
-from app.lifecycle import mark_paper_positions
+from app.lifecycle import mark_paper_positions,manual_exit_paper_positions
 from app.context import funding_oi_context
 
 router=APIRouter()
