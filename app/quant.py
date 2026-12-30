@@ -30,4 +30,4 @@ def score_setup(meta:dict,threshold:int=78)->Score:
              if meta.get(name,"UNKNOWN")!="VERIFIED"]
     if missing: reasons.append("CONTEXT_UNVERIFIED:"+",".join(missing))\n    if meta.get("news_context_status","UNVERIFIED")!="VERIFIED": reasons.append("NEWS_UNLOCK_CONTEXT_UNVERIFIED")
     if total<threshold: reasons.append("SCORE_BELOW_THRESHOLD")
-    return Score(total,parts,not reasons,reasons)
+    return Score(total,parts,not reasons,reasons,warnings)
