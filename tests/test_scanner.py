@@ -100,10 +100,10 @@ def test_scanner_exposes_auditable_gate_and_score_breakdown(monkeypatch):
     monkeypatch.setattr(scanner, "fetch_ohlcv_with_provider", lambda *args, **kwargs: (frame.copy(), "BINANCE"))
     row = scanner.analyze_symbol("AAAUSDT")
 
-    assert row["score_max_available"] == 80
+    assert row["score_max_available"] == 100
     assert sum(row["score_component_points"].values()) == row["confluence_score"]
     assert row["score_component_points"]["risk_reward"] == 0
-    assert row["diagnostic_gates"]["risk_reward_verified"] is False
+    assert row["diagnostic_gates"]["risk_reward_verified"] is False\n    assert row["entry_eligible"] is False\n    assert "CONTEXT_UNVERIFIED" in " ".join(row["rejection_reasons"])
     assert "RISK_REWARD_UNVERIFIED" in row["rejection_reasons"]
     assert "HTF_EMA50_200_SLOPE_NOT_FULLY_ALIGNED" not in row["rejection_reasons"]
     assert isinstance(row["diagnostic_warnings"], list)
