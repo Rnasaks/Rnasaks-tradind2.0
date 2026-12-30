@@ -1,6 +1,7 @@
 """Multi-timeframe Binance Spot scanner. Diagnostics only; never generates orders."""
 import logging
 import math
+import pandas as pd
 from app.market import top_usdt_symbols, fetch_ohlcv
 
 log = logging.getLogger(__name__)
