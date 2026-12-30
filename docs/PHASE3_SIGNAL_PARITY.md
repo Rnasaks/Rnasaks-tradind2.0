@@ -49,7 +49,7 @@ Python tests load this same fixture file and compare actual outputs with its exp
 ## Validation evidence
 
 - The Python golden fixture tests validate deterministic pattern booleans, structural stop, TP1, R:R and fail-closed missing-target behavior.
-- The latest verified pre-fixture CI run was 33 passed, 2 warnings on commit `0ff2df8ad854ca642ccd15905c91afaaba01e552`. The new fixture commit requires a fresh CI run; do not carry forward the old result as validation of the new commit.
+- GitHub Actions on commit `3e20de84b61808393597c7eb83615c704fa3b8e3` completed successfully: **36 passed, 2 warnings** on Python 3.13. A parallel Python 3.11 workflow also completed successfully with **36 passed, 2 warnings**.
 - Python tests do not compile Pine and do not establish TradingView parity.
 
 ## Release policy
