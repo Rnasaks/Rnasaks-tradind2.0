@@ -5,7 +5,8 @@ def test_scan_report_accepts_sweep_and_retest_execution_patterns(monkeypatch):
     rows = [
         {"symbol": "SWEEPUSDT", "htf_bias": True, "range_breakout": False,
          "sweep_reclaim": True, "retest_proxy": False, "confluence_score": 100,
-         "htf_strict_slope_alignment": True, "execution_trend_1h": True, "volatility_ok": True,\n         "entry_eligible": True, "risk_reward_verified": True, "risk_reward_tp1": 2.0},
+         "htf_strict_slope_alignment": True, "execution_trend_1h": True, "volatility_ok": True,
+         "entry_eligible": True, "risk_reward_verified": True, "risk_reward_tp1": 2.0},
         {"symbol": "RETESTUSDT", "htf_bias": True, "range_breakout": False,
          "sweep_reclaim": False, "retest_proxy": True, "confluence_score": 100,
          "htf_strict_slope_alignment": True, "execution_trend_1h": True, "volatility_ok": True,
@@ -32,10 +33,12 @@ def test_scan_report_rejects_when_strict_htf_or_volatility_gate_fails(monkeypatc
     rows = [
         {"symbol": "BADHTFUSDT", "htf_bias": True, "htf_strict_slope_alignment": False,
          "execution_trend_1h": True, "volatility_ok": True, "range_breakout": True,
-         "sweep_reclaim": False, "retest_proxy": False, "confluence_score": 100,\n         "entry_eligible": False, "risk_reward_verified": False, "risk_reward_tp1": 0.0},
+         "sweep_reclaim": False, "retest_proxy": False, "confluence_score": 100,
+         "entry_eligible": False, "risk_reward_verified": False, "risk_reward_tp1": 0.0},
         {"symbol": "BADVOLUSDT", "htf_bias": True, "htf_strict_slope_alignment": True,
          "execution_trend_1h": True, "volatility_ok": False, "range_breakout": True,
-         "sweep_reclaim": False, "retest_proxy": False, "confluence_score": 100,\n         "entry_eligible": False, "risk_reward_verified": False, "risk_reward_tp1": 0.0},
+         "sweep_reclaim": False, "retest_proxy": False, "confluence_score": 100,
+         "entry_eligible": False, "risk_reward_verified": False, "risk_reward_tp1": 0.0},
     ]
     monkeypatch.setattr(main, "scan_universe", lambda *args, **kwargs: {
         "results": rows, "requested_symbols": 2, "successful_symbols": 2,
