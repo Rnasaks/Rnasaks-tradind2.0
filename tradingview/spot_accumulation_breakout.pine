@@ -44,7 +44,7 @@ liqScore = sweepReclaim or retest ? 1.0 : breakout ? 0.7 : 0.0
 volScore = math.min(1.0,math.max(0.0,(rvol-0.8)/1.7))
 volatilityScore = expansion ? 1.0 : compression ? 0.5 : 0.0
 rrScore = math.min(1.0,math.max(0.0,rrTp1/2.0))
-rrOK = rrTp1 >= 1.5 and swingHigh > close
+rrOK = rrTp1 >= 1.5
 score = math.round(30*trendScore+25*liqScore+15*volScore+10*volatilityScore+20*rrScore)
 
 var bool setupActive = false
