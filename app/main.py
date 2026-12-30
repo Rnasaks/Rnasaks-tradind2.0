@@ -75,7 +75,7 @@ def register_render_telegram_webhook():
 def _scan_report(limit=None):
     scan = scan_universe(limit or settings.scan_top_n, include_report=True)
     rows = scan["results"]
-    rejection_counts = {"htf_bias": 0, "htf_strict_slope": 0, "execution_trend_1h": 0, "execution_pattern": 0, "volatility": 0, "confluence_score": 0}
+    rejection_counts = {"htf_bias": 0, "htf_strict_slope": 0, "execution_trend_1h": 0, "execution_pattern": 0, "volatility": 0, "confluence_score": 0, "risk_reward": 0, "context_unverified": 0}
     candidates = []
     reason_counts = {}
     rejection_details = []
@@ -102,7 +102,14 @@ def _scan_report(limit=None):
             rejection_counts["execution_pattern"] += 1
         if row["confluence_score"] < settings.min_confluence_score:
             rejection_counts["confluence_score"] += 1
-        if (row["htf_bias"] and row.get("htf_strict_slope_alignment", False)
+        if not row.get("risk_reward_verified", False) or row.get("risk_reward_tp1", 0) < 1.5:
+            rejection_counts["risk_reward"] += 1
+        if any(reason.startswith("CONTEXT_UNVERIFIED") for reason in reasons):
+            rejection_counts["context_unverified"] += 1
+        if (row.get("entry_eligible", False) is True
+                and row.get("risk_reward_verified", False) is True
+                and row.get("risk_reward_tp1", 0) >= 1.5
+                and row["htf_bias"] and row.get("htf_strict_slope_alignment", False)
                 and row.get("execution_trend_1h", row.get("trend_1h", False))
                 and execution_pattern and row.get("volatility_ok", False)
                 and row["confluence_score"] >= settings.min_confluence_score):
