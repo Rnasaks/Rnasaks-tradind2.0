@@ -23,20 +23,33 @@ def _frame_metrics(df):
     ema200 = close.ewm(span=200, adjust=False).mean()
     prev = close.shift(1)
     tr = pd.concat([high-low, (high-prev).abs(), (low-prev).abs()], axis=1).max(axis=1)
-    atr = float(tr.ewm(alpha=1/14, adjust=False).mean().iloc[-1])
+    # Match Pine ta.atr(14): Wilder RMA seeded by the first 14-TR SMA.
+    tr_values = tr.to_numpy(dtype=float)
+    if len(tr_values) < 14:
+        raise ValueError("insufficient_true_range_for_atr")
+    atr_values = [float("nan")] * len(tr_values)
+    atr_values[13] = float(pd.Series(tr_values[:14]).mean())
+    for i in range(14, len(tr_values)):
+        atr_values[i] = (atr_values[i - 1] * 13.0 + tr_values[i]) / 14.0
+    atr = float(atr_values[-1])
     avg = float(volume.rolling(20).mean().iloc[-1])
     rvol = float(volume.iloc[-1] / avg) if avg > 0 else 0.0
     prior_high = float(high.iloc[-21:-1].max())
     prior_low = float(low.iloc[-21:-1].min())
-    ema50_slope_up = bool(ema50.iloc[-1] > ema50.iloc[-4])
-    ema200_slope_up = bool(ema200.iloc[-1] > ema200.iloc[-4])
+    ema50_slope_up = bool(ema50.iloc[-1] > ema50.iloc[-2])
+    ema200_slope_up = bool(ema200.iloc[-1] > ema200.iloc[-2])
+    atr_pct_series = pd.Series(atr_values, index=df.index) / close
+    atr_pct_baseline = float(atr_pct_series.rolling(50).mean().iloc[-1])
+    expansion = bool(atr / float(close.iloc[-1]) > atr_pct_baseline)
+    compression = bool(atr / float(close.iloc[-1]) < atr_pct_baseline)
     return {
         "close": float(close.iloc[-1]), "ema50": float(ema50.iloc[-1]),
         "ema200": float(ema200.iloc[-1]),
         "trend_up": bool(ema50.iloc[-1] > ema200.iloc[-1] and close.iloc[-1] > ema50.iloc[-1]),
         "ema50_slope_up": ema50_slope_up,
         "ema200_slope_up": ema200_slope_up, "atr": atr,
-        "atr_pct": atr / float(close.iloc[-1]), "rvol": rvol,
+        "atr_pct": atr / float(close.iloc[-1]), "atr_pct_baseline": atr_pct_baseline,
+        "expansion": expansion, "compression": compression, "rvol": rvol,
         "prior_high": prior_high, "prior_low": prior_low,
     }
 
@@ -55,9 +68,9 @@ def analyze_symbol(symbol):
     m = {tf: _frame_metrics(frames[tf]) for tf in FRAMES}
     d1, h4, h1, m15 = (m[tf] for tf in FRAMES)
     htf = d1["trend_up"] and h4["trend_up"] and d1["ema50_slope_up"] and h4["ema50_slope_up"]
-    # Strict slope alignment is exposed separately for audit; it does not silently
-    # change the existing candidate gate until its impact is measured out-of-sample.
-    htf_strict = htf and d1["ema200_slope_up"] and h4["ema200_slope_up"]
+    # Canonical HTF rule: 1D + 4H EMA50>EMA200 and EMA50 rising.
+    # 1H execution trend is a separate gate, matching the Pine contract.
+    htf_strict = htf
     last = frames["15m"].iloc[-1]
     low = m15["prior_low"]
     sweep_reclaim = (
@@ -65,10 +78,12 @@ def analyze_symbol(symbol):
         and float(last["Close"]) > low
         and float(last["Close"]) > float(last["Open"])
     )
-    breakout = m15["close"] > h1["prior_high"] and m15["rvol"] >= 1.5
+    # Execution patterns use the same 15m prior-20-bar levels as Pine.
+    breakout = m15["close"] > m15["prior_high"] and m15["rvol"] >= 1.5 and m15["expansion"]
     retest = (
-        float(last["Low"]) <= h1["prior_high"]
-        and m15["close"] > h1["prior_high"]
+        float(last["Low"]) <= m15["prior_high"]
+        and m15["close"] > m15["prior_high"]
+        and m15["close"] > float(last["Open"])
         and m15["rvol"] >= 1.0
     )
     atr_pct = m15["atr_pct"]
@@ -76,7 +91,7 @@ def analyze_symbol(symbol):
     trend_score = 1.0 if htf and h1["trend_up"] else 0.0
     liquidity_score = 1.0 if sweep_reclaim or retest else 0.7 if breakout else 0.0
     volume_score = min(1.0, max(0.0, (m15["rvol"] - 0.8) / 1.7))
-    vol_score = 1.0 if volatility_ok else 0.0
+    vol_score = 1.0 if m15["expansion"] else 0.5 if m15["compression"] else 0.0
     structural = structural_risk_reward(frames["15m"], m15["close"], m15["atr"])
     rr_ok = bool(structural["verified"] and structural["rr_tp1"] >= 1.5)
     context = market_context()
@@ -155,7 +170,7 @@ def analyze_symbol(symbol):
         "structural_stop": structural["stop"], "structural_tp1": structural["tp1"],
         "risk_reward_tp1": structural["rr_tp1"], "risk_reward_verified": bool(structural["verified"]),
         "execution_trend_1h": bool(h1["trend_up"]),
-        "breakout_reference_1h": float(h1["prior_high"]),
+        "breakout_reference_15m": float(m15["prior_high"]),
         "sweep_reference_15m": float(m15["prior_low"]),
         "last_closed_candle_time_15m": str(frames["15m"].index[-1]),
         "providers": providers,
