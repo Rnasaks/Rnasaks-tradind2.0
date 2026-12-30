@@ -75,7 +75,7 @@ def register_render_telegram_webhook():
 def _scan_report(limit=None):
     scan = scan_universe(limit or settings.scan_top_n, include_report=True)
     rows = scan["results"]
-    rejection_counts = {"htf_bias": 0, "range_breakout": 0, "confluence_score": 0}
+    rejection_counts = {"htf_bias": 0, "execution_pattern": 0, "confluence_score": 0}
     candidates = []
     reason_counts = {}
     rejection_details = []
@@ -91,11 +91,12 @@ def _scan_report(limit=None):
                                       "warnings": row.get("diagnostic_warnings", [])})
         if not row["htf_bias"]:
             rejection_counts["htf_bias"] += 1
-        if not row["range_breakout"]:
-            rejection_counts["range_breakout"] += 1
+        execution_pattern = bool(row.get("range_breakout") or row.get("sweep_reclaim") or row.get("retest_proxy"))
+        if not execution_pattern:
+            rejection_counts["execution_pattern"] += 1
         if row["confluence_score"] < settings.min_confluence_score:
             rejection_counts["confluence_score"] += 1
-        if (row["htf_bias"] and row["range_breakout"]
+        if (row["htf_bias"] and execution_pattern
                 and row["confluence_score"] >= settings.min_confluence_score):
             candidates.append(row)
     return {
@@ -241,7 +242,7 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
                         f"Pairs attempted: {report['symbols_attempted']} | Failed: {report['symbols_failed']}\n"
                         f"Scan duration: {report['duration_seconds']:.1f}s\n"
                         f"Qualified diagnostics: {len(candidates)}\n"
-                        f"Filter rejects (overlapping): HTF {rejects['htf_bias']}, breakout {rejects['range_breakout']}, score {rejects['confluence_score']}\n"
+                        f"Filter rejects (overlapping): HTF {rejects['htf_bias']}, execution pattern {rejects['execution_pattern']}, score {rejects['confluence_score']}\n"
                         f"Top rejection reasons: {reason_summary}\n"
                         f"Data errors: {failure_text}\n"
                         + ("\n".join(lines) if lines else "No candidates passed filters.")
