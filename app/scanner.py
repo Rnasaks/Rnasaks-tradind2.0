@@ -102,7 +102,7 @@ def analyze_symbol(symbol):
     rejection_reasons = []
     diagnostic_warnings = []
     if not htf: rejection_reasons.append("HTF_BIAS_NOT_ALIGNED")
-    if not htf_strict: diagnostic_warnings.append("HTF_EMA50_200_SLOPE_NOT_FULLY_ALIGNED")
+    if not htf_strict: rejection_reasons.append("HTF_EMA50_200_SLOPE_NOT_FULLY_ALIGNED")
     if not h1["trend_up"]: rejection_reasons.append("EXECUTION_TREND_1H_NOT_BULLISH")
     if not (breakout or sweep_reclaim or retest): rejection_reasons.append("NO_QUALIFIED_EXECUTION_PATTERN")
     if not volatility_ok: rejection_reasons.append("ATR_VOLATILITY_OUT_OF_RANGE")
@@ -123,6 +123,7 @@ def analyze_symbol(symbol):
         "score_components": components, "score_component_points": score_points,
         "diagnostic_gates": gates, "rejection_reasons": rejection_reasons,
         "diagnostic_warnings": diagnostic_warnings,
+        "execution_trend_1h": bool(h1["trend_up"]),
         "breakout_reference_1h": float(h1["prior_high"]),
         "sweep_reference_15m": float(m15["prior_low"]),
         "last_closed_candle_time_15m": str(frames["15m"].index[-1]),
