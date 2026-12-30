@@ -73,10 +73,25 @@ def register_render_telegram_webhook():
 
 
 def _scan_report(limit=None):
-    rows=scan_universe(limit or settings.scan_top_n)
-    candidates=[r for r in rows if r["htf_bias"] and r["range_breakout"] and r["confluence_score"] >= settings.min_confluence_score]
-    return {"status":"completed","symbols_scanned":len(rows),"candidate_count":len(candidates),
-            "candidates":candidates[:20],"diagnostics":rows[:10]}
+    scan = scan_universe(limit or settings.scan_top_n, include_report=True)
+    rows = scan["results"]
+    candidates = [
+        r for r in rows
+        if r["htf_bias"] and r["range_breakout"]
+        and r["confluence_score"] >= settings.min_confluence_score
+    ]
+    return {
+        "status": "completed",
+        "symbols_requested": scan["requested_symbols"],
+        "symbols_scanned": scan["successful_symbols"],
+        "symbols_failed": scan["failed_symbols"],
+        "failure_reasons": scan["failure_reasons"],
+        "duration_seconds": scan["duration_seconds"],
+        "workers": scan["workers"],
+        "candidate_count": len(candidates),
+        "candidates": candidates[:20],
+        "diagnostics": rows[:10],
+    }
 
 
 def _notify_scan(report):
@@ -87,7 +102,9 @@ def _notify_scan(report):
     lines=[f"{r['symbol']} | score {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f} | ATR {r['atr_pct_15m']:.2f}%"
            for r in candidates[:8]]
     body=("RNASAKS | TOP USDT SCAN\n"
-          f"Scanned: {report['symbols_scanned']} | Qualified diagnostics: {len(candidates)}\n"
+          f"Scanned: {report['symbols_scanned']}/{report['symbols_requested']} | "
+          f"Failed: {report['symbols_failed']} | Time: {report['duration_seconds']:.1f}s\n"
+          f"Qualified diagnostics: {len(candidates)}\n"
           + ("\n".join(lines) if lines else "No candidates passed the diagnostic filters.")
           + "\nResearch diagnostics only. Not a buy/sell signal. No order placed.")
     response=httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",
@@ -188,7 +205,10 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
                 candidates=report["candidates"]
                 lines=[f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
                        for r in candidates[:10]]
-                answer=(f"RNASAKS ADVANCED SCANNER\\nTop USDT Spot scan: {report['symbols_scanned']} pairs\\n"
+                answer=(f"RNASAKS ADVANCED SCANNER\\n"
+                        f"Top USDT Spot scan: {report['symbols_scanned']}/{report['symbols_requested']} pairs\\n"
+                        f"Failed pairs: {report['symbols_failed']}\\n"
+                        f"Scan duration: {report['duration_seconds']:.1f}s\\n"
                         f"Qualified diagnostics: {len(candidates)}\\n"
                         + ("\\n".join(lines) if lines else "No candidates passed filters.")
                         + "\\nDiagnostics only; no buy/sell signal or order.")
