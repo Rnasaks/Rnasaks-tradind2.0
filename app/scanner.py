@@ -25,12 +25,14 @@ def _frame_metrics(df):
     rvol = float(volume.iloc[-1] / avg) if avg > 0 else 0.0
     prior_high = float(high.iloc[-21:-1].max())
     prior_low = float(low.iloc[-21:-1].min())
-    ema_slope = bool(ema50.iloc[-1] > ema50.iloc[-4])
+    ema50_slope_up = bool(ema50.iloc[-1] > ema50.iloc[-4])
+    ema200_slope_up = bool(ema200.iloc[-1] > ema200.iloc[-4])
     return {
         "close": float(close.iloc[-1]), "ema50": float(ema50.iloc[-1]),
         "ema200": float(ema200.iloc[-1]),
         "trend_up": bool(ema50.iloc[-1] > ema200.iloc[-1] and close.iloc[-1] > ema50.iloc[-1]),
-        "ema50_slope_up": ema_slope, "atr": atr,
+        "ema50_slope_up": ema50_slope_up,
+        "ema200_slope_up": ema200_slope_up, "atr": atr,
         "atr_pct": atr / float(close.iloc[-1]), "rvol": rvol,
         "prior_high": prior_high, "prior_low": prior_low,
     }
@@ -50,6 +52,9 @@ def analyze_symbol(symbol):
     m = {tf: _frame_metrics(frames[tf]) for tf in FRAMES}
     d1, h4, h1, m15 = (m[tf] for tf in FRAMES)
     htf = d1["trend_up"] and h4["trend_up"] and d1["ema50_slope_up"] and h4["ema50_slope_up"]
+    # Strict slope alignment is exposed separately for audit; it does not silently
+    # change the existing candidate gate until its impact is measured out-of-sample.
+    htf_strict = htf and d1["ema200_slope_up"] and h4["ema200_slope_up"]
     last = frames["15m"].iloc[-1]
     low = m15["prior_low"]
     sweep_reclaim = (
@@ -75,14 +80,50 @@ def analyze_symbol(symbol):
         "trend_structure": trend_score, "liquidity_retest": liquidity_score,
         "volume_proxy": volume_score, "volatility": vol_score, "risk_reward": 0.0,
     }
-    score = round(30*trend_score + 25*liquidity_score + 15*volume_score + 10*vol_score)
+    score_points = {
+        "trend_structure": round(30*trend_score),
+        "liquidity_retest": round(25*liquidity_score),
+        "volume_proxy": round(15*volume_score),
+        "volatility": round(10*vol_score),
+        "risk_reward": 0,
+    }
+    score = sum(score_points.values())
+    gates = {
+        "htf_bias": bool(htf),
+        "htf_strict_slope_alignment": bool(htf_strict),
+        "execution_trend_1h": bool(h1["trend_up"]),
+        "range_breakout": bool(breakout),
+        "sweep_reclaim": bool(sweep_reclaim),
+        "retest_proxy": bool(retest),
+        "volatility": bool(volatility_ok),
+        "score_threshold_78": bool(score >= 78),
+        "risk_reward_verified": False,
+    }
+    rejection_reasons = []
+    if not htf: rejection_reasons.append("HTF_BIAS_NOT_ALIGNED")
+    if not htf_strict: rejection_reasons.append("HTF_EMA50_200_SLOPE_NOT_FULLY_ALIGNED")
+    if not h1["trend_up"]: rejection_reasons.append("EXECUTION_TREND_1H_NOT_BULLISH")
+    if not (breakout or sweep_reclaim or retest): rejection_reasons.append("NO_QUALIFIED_EXECUTION_PATTERN")
+    if not volatility_ok: rejection_reasons.append("ATR_VOLATILITY_OUT_OF_RANGE")
+    if score < 78: rejection_reasons.append("SCORE_BELOW_78")
+    rejection_reasons.append("RISK_REWARD_UNVERIFIED")
     return {
         "symbol": symbol, "last_price": m15["close"], "htf_bias": bool(htf),
+        "htf_strict_slope_alignment": bool(htf_strict),
+        "htf_1d_ema50_slope_up": bool(d1["ema50_slope_up"]),
+        "htf_1d_ema200_slope_up": bool(d1["ema200_slope_up"]),
+        "htf_4h_ema50_slope_up": bool(h4["ema50_slope_up"]),
+        "htf_4h_ema200_slope_up": bool(h4["ema200_slope_up"]),
         "trend_1d": d1["trend_up"], "trend_4h": h4["trend_up"], "trend_1h": h1["trend_up"],
         "rvol_15m": round(m15["rvol"], 2), "atr_pct_15m": round(atr_pct*100, 3),
         "range_breakout": bool(breakout), "sweep_reclaim": bool(sweep_reclaim),
         "retest_proxy": bool(retest), "volatility_ok": bool(volatility_ok),
-        "confluence_score": int(score), "score_components": components,
+        "confluence_score": int(score), "score_max_available": 80,
+        "score_components": components, "score_component_points": score_points,
+        "diagnostic_gates": gates, "rejection_reasons": rejection_reasons,
+        "breakout_reference_1h": float(h1["prior_high"]),
+        "sweep_reference_15m": float(m15["prior_low"]),
+        "last_closed_candle_time_15m": str(frames["15m"].index[-1]),
         "providers": providers,
         "data_provider": "BINANCE" if set(providers.values()) == {"BINANCE"} else "MIXED_OR_OKX",
         "diagnostic_only": True, "entry_eligible": False,
