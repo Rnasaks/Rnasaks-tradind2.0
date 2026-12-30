@@ -250,7 +250,7 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
                         f"Pairs attempted: {report['symbols_attempted']} | Failed: {report['symbols_failed']}\n"
                         f"Scan duration: {report['duration_seconds']:.1f}s\n"
                         f"Qualified diagnostics: {len(candidates)}\n"
-                        f"Filter rejects (overlapping): HTF {rejects['htf_bias']}, execution pattern {rejects['execution_pattern']}, score {rejects['confluence_score']}\n"
+                        f"Filter rejects (overlapping): HTF {rejects['htf_bias']}, strict slope {rejects['htf_strict_slope']}, 1H trend {rejects['execution_trend_1h']}, pattern {rejects['execution_pattern']}, volatility {rejects['volatility']}, score {rejects['confluence_score']}\n"
                         f"Top rejection reasons: {reason_summary}\n"
                         f"Data errors: {failure_text}\n"
                         + ("\n".join(lines) if lines else "No candidates passed filters.")
