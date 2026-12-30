@@ -75,7 +75,7 @@ def register_render_telegram_webhook():
 def _scan_report(limit=None):
     scan = scan_universe(limit or settings.scan_top_n, include_report=True)
     rows = scan["results"]
-    rejection_counts = {"htf_bias": 0, "execution_pattern": 0, "confluence_score": 0}
+    rejection_counts = {"htf_bias": 0, "htf_strict_slope": 0, "execution_trend_1h": 0, "execution_pattern": 0, "volatility": 0, "confluence_score": 0}
     candidates = []
     reason_counts = {}
     rejection_details = []
@@ -91,12 +91,20 @@ def _scan_report(limit=None):
                                       "warnings": row.get("diagnostic_warnings", [])})
         if not row["htf_bias"]:
             rejection_counts["htf_bias"] += 1
+        if not row.get("htf_strict_slope_alignment", False):
+            rejection_counts["htf_strict_slope"] += 1
+        if not row.get("execution_trend_1h", row.get("trend_1h", False)):
+            rejection_counts["execution_trend_1h"] += 1
+        if not row.get("volatility_ok", False):
+            rejection_counts["volatility"] += 1
         execution_pattern = bool(row.get("range_breakout") or row.get("sweep_reclaim") or row.get("retest_proxy"))
         if not execution_pattern:
             rejection_counts["execution_pattern"] += 1
         if row["confluence_score"] < settings.min_confluence_score:
             rejection_counts["confluence_score"] += 1
-        if (row["htf_bias"] and execution_pattern
+        if (row["htf_bias"] and row.get("htf_strict_slope_alignment", False)
+                and row.get("execution_trend_1h", row.get("trend_1h", False))
+                and execution_pattern and row.get("volatility_ok", False)
                 and row["confluence_score"] >= settings.min_confluence_score):
             candidates.append(row)
     return {
