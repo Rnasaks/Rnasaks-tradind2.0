@@ -164,7 +164,7 @@ def register_telegram_webhook(x_setup_secret:str|None=Header(default=None)):
         raise HTTPException(401,"Unauthorized setup request")
     if not settings.telegram_bot_token or not settings.telegram_webhook_secret:
         raise HTTPException(503,"Telegram token and webhook secret must be configured")
-    host=os.getenv("VERCEL_PROJECT_PRODUCTION_URL") or os.getenv("VERCEL_URL")
+    host=os.getenv("RENDER_EXTERNAL_URL") or os.getenv("VERCEL_PROJECT_PRODUCTION_URL") or os.getenv("VERCEL_URL")
     if not host:
         raise HTTPException(503,"Vercel deployment URL unavailable")
     url="https://"+host+"/telegram/webhook"
