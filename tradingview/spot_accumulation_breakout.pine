@@ -21,6 +21,7 @@ executionTrend1h = htf1hClose > htf1hFast and htf1hFast > htf1hSlow
 
 atr = ta.atr(atrLen)
 atrPct = atr/close
+atrRangeOK = atrPct >= 0.002 and atrPct <= 0.04
 atrBase = ta.sma(atrPct,50)
 compression = atrPct < atrBase
 expansion = atrPct > atrBase
@@ -81,7 +82,7 @@ f_payload(string eventType, string setupId, float px, float stopPx, float rrValu
     '{"auth":"' + secret + '","event_id":"' + syminfo.tickerid + '-' + timeframe.period + '-' + eventType + '-' + setupId + '","exchange":"' + syminfo.prefix + '","ticker":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","event_type":"' + eventType + '","price":' + str.tostring(px) + ',"atr":' + str.tostring(atr) + ',"rvol":' + str.tostring(rvol) + ',"candle_time":' + str.tostring(int(time_close/1000)) + ',"received_time":' + str.tostring(int(timenow/1000)) + ',"confirmed":true,"metadata":{"htf_aligned":' + str.tostring(bias) + ',"trend_structure":' + str.tostring(trendScore) + ',"liquidity_retest":' + str.tostring(liqScore) + ',"volume_proxy":' + str.tostring(volScore) + ',"volatility":' + str.tostring(volatilityScore) + ',"risk_reward":' + str.tostring(rrScore) + ',"rr_tp1":' + str.tostring(rrValue) + ',"structural_stop":' + str.tostring(stopPx) + ',"target1":' + str.tostring(target1) + ',"target2":' + str.tostring(target2) + ',"target3":' + str.tostring(target3) + ',"overhead_supply":' + str.tostring(overheadSupply and rrTp1 < 1.5) + ',"illiquid":' + str.tostring(rvol < 0.5) + ',"dominance_block":' + str.tostring(dominanceBlock) + ',"dominance_context_status":"' + (dominanceVerified ? "VERIFIED" : "UNVERIFIED") + '","news_context_status":"UNVERIFIED","news_block":false,"setup_id":"' + setupId + '"}}'
 
 newSetup = barstate.isconfirmed and isExecTf and not setupActive and bias and executionTrend1h and
-     ((breakout and (compression[1] or expansion)) or sweepReclaim or retest) and rrOK and score >= 78
+     ((breakout and (compression[1] or expansion)) or sweepReclaim or retest) and rrOK and atrRangeOK and rvol >= 0.5 and score >= 78
 
 if newSetup
     setupActive := true
