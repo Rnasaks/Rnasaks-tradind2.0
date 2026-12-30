@@ -1,57 +1,40 @@
-# Vercel + Neon deployment
+# Render deployment and release prerequisites
 
-## Runtime model
-- FastAPI runs as a Vercel Python Function.
-- Neon PostgreSQL is the durable event and paper-ledger store.
-- Telegram uses a webhook route; do not run polling or a long-lived bot process in a Function.
-- Vercel Hobby scheduled scans run at most once per day. TradingView webhooks provide event-driven alerts when the user's TradingView plan supports webhook alerts.
-- No exchange API keys or order execution code are used.
+## Runtime
+- FastAPI runs as a Render Python web service on the dedicated `rnasaks-institutional-spot` release branch after the PR is merged into `render-free-advanced-scanner`.
+- Binance public Spot is primary scanner data; OKX public Spot is fallback for scanner diagnostics only.
+- TradingView Binance webhook validation is Binance-only and fails closed if Binance candles cannot be verified.
+- No exchange execution keys, leverage, or live orders are supported.
 
-## Required Vercel environment variables
-Set these in the Vercel project (Production and Preview as appropriate):
-- `DATABASE_URL`: Neon pooled PostgreSQL connection string; require SSL.
-- `WEBHOOK_SECRET`: random secret shared with the Pine input.
-- `CRON_SECRET`: separate random secret for the scheduled scan endpoint.
-- `TELEGRAM_BOT_TOKEN`: BotFather token.
-- `TELEGRAM_ALLOWED_USER_IDS`: direct-message Telegram numeric user ID(s), comma-separated; used as the destination fallback if TELEGRAM_CHAT_ID is not set.
-- `TELEGRAM_WEBHOOK_SECRET`: 1-256 chars, only A-Z/a-z/0-9/_/-.
-- Optional `TELEGRAM_CHAT_ID`, `PAPER_EQUITY_USDT`, and risk/fee settings.
+## Required Render environment variables
+Keep existing Telegram values and configure:
+- `DATABASE_URL`: durable PostgreSQL/Neon connection string with SSL. Render Free local filesystem is ephemeral; SQLite on the free instance is not a durable paper ledger.
+- `WEBHOOK_SECRET`: a unique random secret shared only with the Pine Script input.
+- `CRON_SECRET`: separate random secret for `/cron/scan`.
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_CHAT_ID` (the app also accepts `TELEGRAM_TARGET_CHAT_ID`)
+- `TELEGRAM_WEBHOOK_SECRET`
 
-Generate secrets locally with:
+Generate distinct secrets in a trusted local terminal:
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
-Use a different value for each secret. Never commit secrets or expose them in browser-side variables.
+Never commit secrets or send them in chat.
 
-## Deploy
-Connect the GitHub repository to the Vercel project with the FastAPI framework preset. The supported entrypoint is `app/main.py` and `app.main:app`. Vercel's Python runtime reads `requirements.txt` / `pyproject.toml`.
+## TradingView setup (manual validation required)
+1. Open `tradingview/spot_accumulation_breakout.pine` in TradingView Pine Editor.
+2. Save and compile it in the Pine Editor; this repository cannot remotely certify TradingView's proprietary compiler.
+3. Apply it to a Binance Spot chart on 15m or 1h.
+4. Set `Webhook secret` to the exact Render `WEBHOOK_SECRET`.
+5. Create an alert using **Any alert() function call**.
+6. Webhook URL: `https://rnasaks-advanced-scanner-hpr0.onrender.com/webhook/tradingview`.
 
-## Register Telegram webhook
-After the production deployment is ready, call:
-```bash
-curl -X POST "https://YOUR_PROJECT.vercel.app/telegram/register" \
-  -H "X-Setup-Secret: $CRON_SECRET"
-```
-The endpoint registers `/telegram/webhook` with Telegram using `TELEGRAM_WEBHOOK_SECRET`. Then send `/start` to the bot from an authorized account.
+## Release gates before enabling lifecycle alerts
+- GitHub CI must pass on the latest commit.
+- Confirm `/health` and `/health/db` report healthy and durable PostgreSQL.
+- Verify Telegram webhook registration and command flow.
+- Verify TradingView Pine compilation and test SETUP_READY, ENTRY_TRIGGERED, TP1/TP2/TP3 and invalidation webhooks.
+- Run a frozen-parameter chronological walk-forward study and untouched out-of-sample holdout with a sufficiently large trade sample, realistic fees/spread/slippage and gap assumptions.
+- Integrate and verify news/token-unlock data before treating those risk warnings as covered.
 
-## TradingView
-1. Add `tradingview/spot_accumulation_breakout.pine` to TradingView Pine Editor and save it.
-2. Apply it to Binance Spot chart on 15m or 1h.
-3. Set the Pine input `Webhook secret` to the exact Vercel `WEBHOOK_SECRET`.
-4. Create an alert using **Any alert() function call**.
-5. Webhook URL: `https://YOUR_PROJECT.vercel.app/webhook/tradingview`.
-
-## Routes
-- `GET /` and `GET /health`: health and mode.
-- `POST /webhook/tradingview`: authenticated TradingView event intake.
-- `GET /cron/scan`: CRON_SECRET-protected public-data universe scan.
-- `POST /telegram/webhook`: Telegram commands.
-- `POST /telegram/register`: CRON_SECRET-protected webhook registration.
-- Telegram commands: `/status`, `/signals`, `/perf`, `/pause`, `/resume`, `/tune`.
-
-## Limitations and release gates
-- Hobby scheduled scan is daily only, not a 15-minute scanner. The exact invocation can occur any time within the configured hour.
-- Vercel Functions are request-driven and do not host an always-on polling process.
-- Funding/OI, BTC.D/USDT.D, token unlock/news and order-book supply wall filters remain incomplete. Missing secondary context is not silently treated as verified.
-- Paper lifecycle is not an exchange execution system. Results are not a validated edge.
-- Before production alerts: run tests, verify Neon connectivity, test Telegram registration, test TradingView webhook replay/staleness, and run a walk-forward plus untouched holdout study.
+The current EMA backtest is a research baseline, not a fill-accurate execution simulator or evidence of strategy edge. Do not describe a 78/100 rule score as a 78% win probability. Paper trading only; no live exchange execution.
