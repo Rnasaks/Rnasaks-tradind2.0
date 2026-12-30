@@ -15,7 +15,7 @@ telegram_menu_status="not_configured"
 
 @app.on_event("startup")
 def register_render_telegram_webhook():
-    global telegram_registration_status
+    global telegram_registration_status, telegram_menu_status
     if not settings.telegram_bot_token or not settings.telegram_webhook_secret or not settings.telegram_target_chat_id:
         telegram_registration_status="missing_environment_variables"
         return
@@ -39,30 +39,31 @@ def register_render_telegram_webhook():
                   "allowed_updates":["message"]},timeout=15)
         response.raise_for_status()
         telegram_registration_status="registered" if response.json().get("ok") else "registration_failed"
-        commands = [
-            {"command":"start","description":"Start the Advanced Scanner"},
-            {"command":"help","description":"Show available commands"},
-            {"command":"status","description":"Service and scanner status"},
-            {"command":"signals","description":"Recent analysis events"},
-            {"command":"perf","description":"Paper-trading performance"},
-            {"command":"scan","description":"Scan top 50 USDT Spot pairs"},
-            {"command":"pause","description":"Pause scanner event intake"},
-            {"command":"resume","description":"Resume scanner event intake"},
-            {"command":"tune","description":"Show runtime configuration policy"},
-        ]
-        menu_response=httpx.post(
-            f"https://api.telegram.org/bot{settings.telegram_bot_token}/setMyCommands",
-            json={"commands":commands},timeout=15,
-        )
-        menu_response.raise_for_status()
-        menu_ok=bool(menu_response.json().get("ok"))
-        button_response=httpx.post(
-            f"https://api.telegram.org/bot{settings.telegram_bot_token}/setChatMenuButton",
-            json={"menu_button":{"type":"commands"}},timeout=15,
-        )
-        button_response.raise_for_status()
-        global telegram_menu_status
-        telegram_menu_status="registered" if menu_ok and button_response.json().get("ok") else "registration_failed"
+        try:
+            commands = [
+                {"command":"start","description":"Start the Advanced Scanner"},
+                {"command":"help","description":"Show available commands"},
+                {"command":"status","description":"Service and scanner status"},
+                {"command":"signals","description":"Recent analysis events"},
+                {"command":"perf","description":"Paper-trading performance"},
+                {"command":"scan","description":"Scan top 50 USDT Spot pairs"},
+                {"command":"pause","description":"Pause scanner event intake"},
+                {"command":"resume","description":"Resume scanner event intake"},
+                {"command":"tune","description":"Show runtime configuration policy"},
+            ]
+            menu_response=httpx.post(
+                f"https://api.telegram.org/bot{settings.telegram_bot_token}/setMyCommands",
+                json={"commands":commands},timeout=15,
+            )
+            menu_response.raise_for_status()
+            button_response=httpx.post(
+                f"https://api.telegram.org/bot{settings.telegram_bot_token}/setChatMenuButton",
+                json={"menu_button":{"type":"commands"}},timeout=15,
+            )
+            button_response.raise_for_status()
+            telegram_menu_status="registered" if menu_response.json().get("ok") and button_response.json().get("ok") else "registration_failed"
+        except Exception as menu_exc:
+            telegram_menu_status=f"registration_failed:{type(menu_exc).__name__}"
         print(f"Telegram webhook {telegram_registration_status}; command menu {telegram_menu_status}; bot=@{bot.get('result',{}).get('username','unknown')}")
     except Exception as exc:
         telegram_registration_status=f"registration_failed:{type(exc).__name__}"
