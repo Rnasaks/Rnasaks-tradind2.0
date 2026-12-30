@@ -27,7 +27,7 @@ sweepReclaim = low < priorLow and close > priorLow and close > open
 breakout = close > priorHigh and rvol >= rvolMin and expansion
 retest = low <= priorHigh and close > priorHigh and close > open and rvol >= 1
 emaOK = close > ta.ema(close,emaLen)
-isExecTf = timeframe.period == "15" or timeframe.period == "60"
+isExecTf = timeframe.period == "15" or timeframe.period == "60"\nbtcDom = request.security("CRYPTOCAP:BTC.D", timeframe.period, close[1], lookahead=barmerge.lookahead_on)\nusdtDom = request.security("CRYPTOCAP:USDT.D", timeframe.period, close[1], lookahead=barmerge.lookahead_on)\nusdtDomEma = request.security("CRYPTOCAP:USDT.D", timeframe.period, ta.ema(close,20)[1], lookahead=barmerge.lookahead_on)\ndominanceVerified = not na(btcDom) and not na(usdtDom) and not na(usdtDomEma)\ndominanceBlock = dominanceVerified and usdtDom > usdtDomEma
 
 swingLow = ta.lowest(low,10)[1]
 swingHigh = ta.highest(high,50)[1]
