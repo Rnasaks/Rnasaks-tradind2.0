@@ -1,4 +1,5 @@
 import os
+import asyncio
 from fastapi import FastAPI, Header, HTTPException, Request
 from app.webhook import router
 from app.db import connect
@@ -10,7 +11,7 @@ app.include_router(router)
 
 
 async def _scan_report(limit=None):
-    rows=await scan_universe_async(limit or settings.scan_top_n, concurrency=8)
+    rows=await asyncio.wait_for(\n        scan_universe_async(limit or settings.scan_top_n, concurrency=8),\n        timeout=180,\n    )
     candidates=[r for r in rows if r["htf_bias"] and r["range_breakout"] and r["confluence_score"] >= settings.min_confluence_score]
     return {"status":"completed","symbols_scanned":len(rows),"candidate_count":len(candidates),
             "candidates":candidates[:20],"diagnostics":rows[:10]}
@@ -118,14 +119,18 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
                     "Paper results only; not independently validated.")
         elif cmd=="/scan":
             con.close()
-            report=await _scan_report(settings.scan_top_n)
-            candidates=report["candidates"]
-            lines=[f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
-                   for r in candidates[:10]]
-            answer=(f"Top USDT Spot scan: {report['symbols_scanned']} pairs\n"
-                    f"Qualified diagnostics: {len(candidates)}\n"
-                    + ("\n".join(lines) if lines else "No candidates passed filters.")
-                    + "\nDiagnostics only; no buy/sell signal or order.")
+            try:
+                report=await _scan_report(settings.scan_top_n)
+                candidates=report["candidates"]
+                lines=[f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
+                       for r in candidates[:10]]
+                answer=(f"Top USDT Spot scan: {report['symbols_scanned']} pairs\n"
+                        f"Qualified diagnostics: {len(candidates)}\n"
+                        + ("\n".join(lines) if lines else "No candidates passed filters.")
+                        + "\nDiagnostics only; no buy/sell signal or order.")
+            except Exception as exc:
+                answer=(f"Scan unavailable ({type(exc).__name__}). "
+                        "The request was stopped safely before the webhook timeout; please retry later.")
         elif cmd in {"/pause","/resume"}:
             value="true" if cmd=="/pause" else "false"
             if os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or os.getenv("NEON_DATABASE_URL"):
