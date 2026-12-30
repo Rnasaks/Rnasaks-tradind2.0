@@ -148,8 +148,8 @@ def analyze_symbol(symbol):
         "last_closed_candle_time_15m": str(frames["15m"].index[-1]),
         "providers": providers,
         "data_provider": "BINANCE" if set(providers.values()) == {"BINANCE"} else "MIXED_OR_OKX",
-        "diagnostic_only": True, "entry_eligible": False,
-        "entry_block_reason": "R:R and external context require verified structural levels",
+        "diagnostic_only": True, "entry_eligible": bool(quant_score.accepted),
+        "entry_block_reason": None if quant_score.accepted else ";".join(rejection_reasons),
     }
 
 
