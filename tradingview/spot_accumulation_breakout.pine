@@ -28,17 +28,23 @@ breakout = close > priorHigh and rvol >= rvolMin and expansion
 retest = low <= priorHigh and close > priorHigh and close > open and rvol >= 1
 emaOK = close > ta.ema(close,emaLen)
 isExecTf = timeframe.period == "15" or timeframe.period == "60"
+btcDom = request.security("CRYPTOCAP:BTC.D", timeframe.period, close[1], lookahead=barmerge.lookahead_on)
+usdtDom = request.security("CRYPTOCAP:USDT.D", timeframe.period, close[1], lookahead=barmerge.lookahead_on)
+usdtDomEma = request.security("CRYPTOCAP:USDT.D", timeframe.period, ta.ema(close,20)[1], lookahead=barmerge.lookahead_on)
+dominanceVerified = not na(btcDom) and not na(usdtDom) and not na(usdtDomEma)
+dominanceBlock = dominanceVerified and usdtDom > usdtDomEma
 
 swingLow = ta.lowest(low,10)[1]
-swingHigh = ta.highest(high,50)[1]
+macroSupply = request.security(syminfo.tickerid,"D",ta.highest(high,50)[1],lookahead=barmerge.lookahead_on)
 riskPerUnit = close-swingLow
-rrTp1 = riskPerUnit > syminfo.mintick ? (swingHigh-close)/riskPerUnit : 0.0
+overheadSupply = not na(macroSupply) and macroSupply > close
+rrTp1 = riskPerUnit > syminfo.mintick ? (overheadSupply ? (macroSupply-close)/riskPerUnit : 3.0) : 0.0
 trendScore = bias and emaOK ? 1.0 : 0.0
 liqScore = sweepReclaim or retest ? 1.0 : breakout ? 0.7 : 0.0
 volScore = math.min(1.0,math.max(0.0,(rvol-0.8)/1.7))
 volatilityScore = expansion ? 1.0 : compression ? 0.5 : 0.0
 rrScore = math.min(1.0,math.max(0.0,rrTp1/2.0))
-rrOK = rrTp1 >= 1.5 and swingHigh > close
+rrOK = rrTp1 >= 1.5
 score = math.round(30*trendScore+25*liqScore+15*volScore+10*volatilityScore+20*rrScore)
 
 var bool setupActive = false
@@ -55,7 +61,7 @@ var int setupBar = na
 var string activeSetupId = ""
 
 f_payload(string eventType, string setupId, float px, float stopPx, float rrValue, int scoreValue) =>
-    '{"auth":"' + secret + '","event_id":"' + syminfo.tickerid + '-' + timeframe.period + '-' + eventType + '-' + setupId + '","exchange":"' + syminfo.prefix + '","ticker":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","event_type":"' + eventType + '","price":' + str.tostring(px) + ',"atr":' + str.tostring(atr) + ',"rvol":' + str.tostring(rvol) + ',"candle_time":' + str.tostring(int(time_close/1000)) + ',"received_time":' + str.tostring(int(timenow/1000)) + ',"confirmed":true,"metadata":{"htf_aligned":' + str.tostring(bias) + ',"trend_structure":' + str.tostring(trendScore) + ',"liquidity_retest":' + str.tostring(liqScore) + ',"volume_proxy":' + str.tostring(volScore) + ',"volatility":' + str.tostring(volatilityScore) + ',"risk_reward":' + str.tostring(rrScore) + ',"rr_tp1":' + str.tostring(rrValue) + ',"structural_stop":' + str.tostring(stopPx) + ',"target1":' + str.tostring(target1) + ',"target2":' + str.tostring(target2) + ',"target3":' + str.tostring(target3) + ',"overhead_supply":' + str.tostring(not rrOK) + ',"illiquid":' + str.tostring(rvol < 0.5) + ',"news_block":false,\"setup_id\":\"' + setupId + '\"}}'
+    '{"auth":"' + secret + '","event_id":"' + syminfo.tickerid + '-' + timeframe.period + '-' + eventType + '-' + setupId + '","exchange":"' + syminfo.prefix + '","ticker":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","event_type":"' + eventType + '","price":' + str.tostring(px) + ',"atr":' + str.tostring(atr) + ',"rvol":' + str.tostring(rvol) + ',"candle_time":' + str.tostring(int(time_close/1000)) + ',"received_time":' + str.tostring(int(timenow/1000)) + ',"confirmed":true,"metadata":{"htf_aligned":' + str.tostring(bias) + ',"trend_structure":' + str.tostring(trendScore) + ',"liquidity_retest":' + str.tostring(liqScore) + ',"volume_proxy":' + str.tostring(volScore) + ',"volatility":' + str.tostring(volatilityScore) + ',"risk_reward":' + str.tostring(rrScore) + ',"rr_tp1":' + str.tostring(rrValue) + ',"structural_stop":' + str.tostring(stopPx) + ',"target1":' + str.tostring(target1) + ',"target2":' + str.tostring(target2) + ',"target3":' + str.tostring(target3) + ',"overhead_supply":' + str.tostring(overheadSupply and rrTp1 < 1.5) + ',"illiquid":' + str.tostring(rvol < 0.5) + ',"dominance_block":' + str.tostring(dominanceBlock) + ',"dominance_context_status":"' + (dominanceVerified ? "VERIFIED" : "UNVERIFIED") + '","news_context_status":"UNVERIFIED","news_block":false,"setup_id":"' + setupId + '"}}'
 
 newSetup = barstate.isconfirmed and isExecTf and not setupActive and bias and emaOK and
      ((breakout and (compression[1] or expansion)) or sweepReclaim or retest) and rrOK and score >= 78

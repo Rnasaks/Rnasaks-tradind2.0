@@ -60,3 +60,22 @@ def mark_paper_positions(symbol,price,now):
         con.commit()
         return out
     finally: con.close()
+
+def manual_exit_paper_positions(symbol,price,now):
+    """Close all open paper positions for a symbol at the supplied observed price."""
+    con=connect(); out=[]
+    fee=settings.taker_fee_bps/10000
+    friction=(settings.slippage_bps+settings.spread_bps)/10000
+    try:
+        rows=_run(con,"SELECT * FROM rnasaks_paper_positions WHERE symbol=? AND state='OPEN'",(symbol,)).fetchall()
+        for p in rows:
+            remaining=float(p["remaining"])
+            net_per_unit=float(price)-float(p["entry"])-float(p["entry"])*(fee+friction)-float(price)*fee
+            realized=float(p["realized_pnl"] or 0)+remaining*net_per_unit
+            _run(con,"UPDATE rnasaks_paper_positions SET remaining=0,state='CLOSED',mfe=?,mae=?,realized_pnl=? WHERE id=?",
+                 (max(float(p["mfe"]), (float(price)-float(p["entry"]))/float(p["entry"])),
+                  min(float(p["mae"]), (float(price)-float(p["entry"]))/float(p["entry"])),realized,p["id"]))
+            out.append({"event":"MANUAL_EXIT","symbol":symbol,"price":float(price),"realized_pnl":realized})
+        con.commit()
+        return out
+    finally: con.close()

@@ -25,7 +25,7 @@ def send_setup_alert(event,score,components,setup_hash):
         from app.charts import render_setup_chart
         stop=float(event.metadata.get("structural_stop",event.price-1.5*event.atr))
         risk=max(event.price-stop,event.atr)
-        path=render_setup_chart(event.ticker,event.timeframe,event.price,stop,
+        path=render_setup_chart(event.ticker,{"15":"15m","60":"1h"}.get(str(event.timeframe),event.timeframe),event.price,stop,
             event.price+1.5*risk,event.price+2.5*risk,event.price+3.5*risk,score,output="/tmp/rnasaks-charts")
         with open(path,"rb") as img:
             files={"photo":("setup.png",img,"image/png")}
