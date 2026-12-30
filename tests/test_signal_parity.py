@@ -26,7 +26,7 @@ def test_execution_patterns_use_same_prior_20_bar_level():
     lows = [100.0] * n
     opens = [103.0] * n
     closes = [104.0] * n
-    highs[-1], lows[-1], opens[-1], closes[-1] = 108.0, 103.0, 104.0, 107.0
+    highs[-1], lows[-1], opens[-1], closes[-1] = 108.0, 106.0, 104.0, 107.0
     frame = pd.DataFrame({
         "Open": opens, "High": highs, "Low": lows,
         "Close": closes, "Volume": [1000.0] * (n - 1) + [2000.0],
