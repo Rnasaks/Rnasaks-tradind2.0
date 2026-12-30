@@ -87,7 +87,8 @@ def _scan_report(limit=None):
             rejection_details.append({"symbol": row.get("symbol"), "reasons": reasons,
                                       "score": row.get("confluence_score"),
                                       "score_max_available": row.get("score_max_available", 100),
-                                      "gates": row.get("diagnostic_gates", {})})
+                                      "gates": row.get("diagnostic_gates", {}),
+                                      "warnings": row.get("diagnostic_warnings", [])})
         if not row["htf_bias"]:
             rejection_counts["htf_bias"] += 1
         if not row["range_breakout"]:
