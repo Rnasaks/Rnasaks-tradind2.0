@@ -8,6 +8,42 @@ from app.scanner import scan_universe
 app=FastAPI(title="RNASAKS Spot Intelligence",version="1.1.0")
 app.include_router(router)
 
+telegram_registration_status="not_configured"
+
+
+@app.on_event("startup")
+def register_render_telegram_webhook():
+    global telegram_registration_status
+    if not settings.telegram_bot_token or not settings.telegram_webhook_secret or not settings.telegram_target_chat_id:
+        telegram_registration_status="missing_environment_variables"
+        return
+    host=os.getenv("RENDER_EXTERNAL_URL") or os.getenv("VERCEL_PROJECT_PRODUCTION_URL") or os.getenv("VERCEL_URL")
+    if not host:
+        telegram_registration_status="deployment_url_unavailable"
+        return
+    if not host.startswith("http"):
+        host="https://"+host
+    url=host.rstrip("/")+"/telegram/webhook"
+    try:
+        import httpx
+        me=httpx.get(f"https://api.telegram.org/bot{settings.telegram_bot_token}/getMe",timeout=15)
+        me.raise_for_status()
+        bot=me.json()
+        if not bot.get("ok"):
+            telegram_registration_status="bot_token_invalid"
+            return
+        response=httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/setWebhook",
+            json={"url":url,"secret_token":settings.telegram_webhook_secret,
+                  "allowed_updates":["message"]},timeout=15)
+        response.raise_for_status()
+        telegram_registration_status="registered" if response.json().get("ok") else "registration_failed"
+        print(f"Telegram webhook {telegram_registration_status}; bot=@{bot.get('result',{}).get('username','unknown')}")
+    except Exception as exc:
+        telegram_registration_status=f"registration_failed:{type(exc).__name__}"
+        print(f"Telegram webhook registration failed: {type(exc).__name__}")
+
+
+
 
 def _scan_report(limit=None):
     rows=scan_universe(limit or settings.scan_top_n)
@@ -42,21 +78,8 @@ def root():
 
 @app.get("/health")
 def health():
-    telegram_status="not_registered"
-    if os.getenv("VERCEL_ENV")=="production" and settings.telegram_bot_token and settings.telegram_webhook_secret:
-        host=os.getenv("VERCEL_PROJECT_PRODUCTION_URL")
-        if host:
-            try:
-                import httpx
-                response=httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/setWebhook",
-                    json={"url":"https://"+host+"/telegram/webhook",
-                          "secret_token":settings.telegram_webhook_secret,
-                          "allowed_updates":["message"]},timeout=10)
-                telegram_status="registered" if response.json().get("ok") else "registration_failed"
-            except Exception:
-                telegram_status="registration_failed"
     return {"status":"ok","mode":"STRICT_ANALYSIS_ONLY","execution":False,
-            "telegram_webhook":telegram_status}
+            "telegram_webhook":telegram_registration_status}
 
 
 @app.get("/health/db")
