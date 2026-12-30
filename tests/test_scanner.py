@@ -24,6 +24,8 @@ def test_frame_metrics_uses_only_closed_frame_input():
     assert metrics["close"] == close[-1]
     assert metrics["ema50"] > metrics["ema200"]
     assert metrics["trend_up"] is True
+    assert metrics["ema50_slope_up"] is True
+    assert metrics["ema200_slope_up"] is True
     assert round(metrics["rvol"], 2) == 1.9
     assert metrics["atr_pct"] > 0
 
@@ -79,3 +81,29 @@ def test_scan_universe_backfills_failed_pairs_to_requested_success_count(monkeyp
     assert report["failed_symbols"] == 1
     assert {row["symbol"] for row in report["results"]} == {"BBBUSDT", "CCCUSDT"}
     assert report["failure_reasons"] == {"ValueError: insufficient_closed_candles:120": 1}
+
+
+
+def test_scanner_exposes_auditable_gate_and_score_breakdown(monkeypatch):
+    import app.scanner as scanner
+
+    n = 260
+    close = [100 + i * 0.5 for i in range(n)]
+    frame = pd.DataFrame({
+        "Open": [x - 0.2 for x in close],
+        "High": [x + 1 for x in close],
+        "Low": [x - 1 for x in close],
+        "Close": close,
+        "Volume": [1000.0] * (n - 1) + [2000.0],
+    }, index=pd.date_range("2025-01-01", periods=n, freq="15min", tz="UTC"))
+
+    monkeypatch.setattr(scanner, "fetch_ohlcv_with_provider", lambda *args, **kwargs: (frame.copy(), "BINANCE"))
+    row = scanner.analyze_symbol("AAAUSDT")
+
+    assert row["score_max_available"] == 80
+    assert sum(row["score_component_points"].values()) == row["confluence_score"]
+    assert row["score_component_points"]["risk_reward"] == 0
+    assert row["diagnostic_gates"]["risk_reward_verified"] is False
+    assert "RISK_REWARD_UNVERIFIED" in row["rejection_reasons"]
+    assert row["last_closed_candle_time_15m"] == str(frame.index[-1])
+    assert "htf_strict_slope_alignment" in row["diagnostic_gates"]
