@@ -1,0 +1,337 @@
+{
+  "schema_version": 1,
+  "contract": "RNASAKS_SPOT_PARITY_V1",
+  "timeframe": "15m",
+  "candle_state": "CLOSED",
+  "reference": "prior_20_bars_excluding_current",
+  "base_ohlcv": [
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    },
+    {
+      "open": 102,
+      "high": 105,
+      "low": 100,
+      "close": 104,
+      "volume": 1000
+    }
+  ],
+  "cases": [
+    {
+      "id": "breakout_confirmed",
+      "last": {
+        "open": 104,
+        "high": 108,
+        "low": 106,
+        "close": 107,
+        "volume": 2000
+      },
+      "metrics": {
+        "rvol": 2,
+        "expansion": true
+      },
+      "expected": {
+        "breakout": true,
+        "retest": false,
+        "sweep_reclaim": false
+      }
+    },
+    {
+      "id": "retest_reclaim_bullish",
+      "last": {
+        "open": 104,
+        "high": 106,
+        "low": 104.5,
+        "close": 105.5,
+        "volume": 1100
+      },
+      "metrics": {
+        "rvol": 1.1,
+        "expansion": false
+      },
+      "expected": {
+        "breakout": false,
+        "retest": true,
+        "sweep_reclaim": false
+      }
+    },
+    {
+      "id": "sweep_reclaim_bullish",
+      "last": {
+        "open": 100,
+        "high": 102,
+        "low": 99,
+        "close": 101,
+        "volume": 1200
+      },
+      "metrics": {
+        "rvol": 1.2,
+        "expansion": false
+      },
+      "expected": {
+        "breakout": false,
+        "retest": false,
+        "sweep_reclaim": true
+      }
+    },
+    {
+      "id": "failed_retest_close_below_level",
+      "last": {
+        "open": 104,
+        "high": 106,
+        "low": 104.5,
+        "close": 104.8,
+        "volume": 1200
+      },
+      "metrics": {
+        "rvol": 1.2,
+        "expansion": false
+      },
+      "expected": {
+        "breakout": false,
+        "retest": false,
+        "sweep_reclaim": false
+      }
+    }
+  ],
+  "structural_case": {
+    "description": "Confirmed pivot stop and nearest overhead pivot target; values are independent of execution-pattern cases.",
+    "highs": [
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      110,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101,
+      101
+    ],
+    "lows": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      99,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+    ],
+    "entry": 103,
+    "atr": 2,
+    "expected": {
+      "verified": true,
+      "stop": 99,
+      "tp1": 110,
+      "rr_tp1": 1.75
+    }
+  }
+}
