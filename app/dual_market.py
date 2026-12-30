@@ -10,23 +10,22 @@ OKX_BAR={"15m":"15m","1h":"1H","4h":"4H","1d":"1D"}
 BINANCE=("https://api.binance.com/api/v3","https://api1.binance.com/api/v3","https://api2.binance.com/api/v3","https://data-api.binance.vision/api/v3")
 OKX="https://www.okx.com/api/v5"
 SESSION=requests.Session(); SESSION.headers.update({"User-Agent":"RNASAKS-Spot-Intelligence/2.0","Accept":"application/json"})
-_LOCK=threading.Lock(); _HOST_LOCKS={}; _HOST_LAST={}; _HOST_GAP_SECONDS={"www.okx.com":0.5}; _COOLDOWN={}; _CACHE={}; _SYMBOLS=None
+_LOCK=threading.Lock(); _LAST=0.0; _COOLDOWN={}; _CACHE={}; _SYMBOLS=None
 
 def _get(url,params=None):
+    global _LAST
     host=url.split("/")[2]
-    # Serialize requests per host. Concurrent workers otherwise create bursts
-    # against OKX and can turn one HTTP 429 into a scan-wide cooldown cascade.
+    # One process-wide request gate is deliberate: provider-specific locks
+    # allowed Binance mirrors and OKX fallback traffic to burst independently.
+    # Keep the historical global pacing that was stable before the regression.
     with _LOCK:
-        host_lock=_HOST_LOCKS.setdefault(host,threading.Lock())
-    with host_lock:
         cooldown=_COOLDOWN.get(host,0)
         if cooldown>time.monotonic():
             raise RuntimeError(host+" cooldown")
-        gap=_HOST_GAP_SECONDS.get(host,0.15)
-        wait=gap-(time.monotonic()-_HOST_LAST.get(host,0.0))
+        wait=0.2-(time.monotonic()-_LAST)
         if wait>0:
             time.sleep(wait)
-        _HOST_LAST[host]=time.monotonic()
+        _LAST=time.monotonic()
         r=SESSION.get(url,params=params or {},timeout=(5,15))
         if r.status_code in (418,429):
             try: delay=max(30,min(900,float(r.headers.get("Retry-After","60"))))
