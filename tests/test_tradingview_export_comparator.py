@@ -45,7 +45,8 @@ def test_export_comparator_passes_identical_series():
 
 def test_export_comparator_fails_on_boolean_mismatch():
     export = sample_export()
-    export["PARITY breakout"] = export["PARITY breakout"].astype("int64")\n    export.loc[export.index[-1], "PARITY breakout"] = (
+    export["PARITY breakout"] = export["PARITY breakout"].astype("int64")
+    export.loc[export.index[-1], "PARITY breakout"] = (
         0 if bool(export.loc[export.index[-1], "PARITY breakout"]) else 1
     )
     report = compare_export(export)
