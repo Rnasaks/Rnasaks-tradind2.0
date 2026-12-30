@@ -45,12 +45,12 @@ dominanceVerified = not na(btcDom) and not na(usdtDom) and not na(usdtDomEma)
 dominanceBlock = dominanceVerified and usdtDom > usdtDomEma
 
 // Match Python structural_risk_reward(): strict 2-left/2-right pivots
-// within the latest 120 closed execution candles. Select newest valid stop
+// within the latest 120 closed execution candles (same window as Python). Select newest valid stop
 // and nearest overhead pivot high. Never synthesize a target.
 float structuralStopNow = na
 float structuralTp1Now = na
-if bar_index >= 124
-    for offset = 0 to 119
+if bar_index >= 119
+    for offset = 0 to 115
         int p = offset + 2
         bool pivotLow = low[p] < low[p+1] and low[p] < low[p+2] and low[p] < low[p-1] and low[p] < low[p-2]
         bool pivotHigh = high[p] > high[p+1] and high[p] > high[p+2] and high[p] > high[p-1] and high[p] > high[p-2]
