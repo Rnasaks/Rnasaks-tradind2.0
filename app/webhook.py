@@ -7,7 +7,7 @@ from app.quant import score_setup
 from app.market import crosscheck_tv_close
 from app.notifications import send_setup_alert,send_lifecycle,send_text
 from app.portfolio import create_paper_entry
-from app.lifecycle import mark_paper_positions,manual_exit_paper_positions
+from app.lifecycle import mark_paper_positions,manual_exit_paper_positions,manual_exit_paper_positions
 from app.context import funding_oi_context
 
 router=APIRouter()
@@ -69,7 +69,10 @@ def tradingview_webhook(event:TradingViewEvent):
             else:
                 notification=send_text(f"<b>PAPER ENTRY BLOCKED</b>\n{event.ticker}: {paper['reason']}\nNo exchange order placed.")
     else:
-        mark_paper_positions(event.ticker,event.price,now)
+        if event.event_type=="MANUAL_EXIT":
+            manual_exit_paper_positions(event.ticker,event.price,now)
+        else:
+            mark_paper_positions(event.ticker,event.price,now)
         notification=send_lifecycle(event.event_type,event.ticker,event.timeframe,event.price,setup_hash)
     return {"status":"ACCEPTED" if result.accepted else "LIFECYCLE_RECORDED",
             "score":result.total,"components":result.components,"reasons":result.reasons,"warnings":result.warnings,
