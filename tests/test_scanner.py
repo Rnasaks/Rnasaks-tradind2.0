@@ -5,10 +5,10 @@ from app.scanner import _frame_metrics
 
 
 def test_market_universe_excludes_stable_and_leveraged_tokens():
-    assert _eligible_market("BTC/USDT", {"spot": True, "quote": "USDT", "base": "BTC", "active": True})
-    assert not _eligible_market("USDC/USDT", {"spot": True, "quote": "USDT", "base": "USDC", "active": True})
-    assert not _eligible_market("BTCUP/USDT", {"spot": True, "quote": "USDT", "base": "BTCUP", "active": True})
-    assert not _eligible_market("BTC/USDT", {"spot": False, "quote": "USDT", "base": "BTC", "active": True})
+    assert _eligible_market("BTCUSDT", {"status": "TRADING", "quoteAsset": "USDT", "baseAsset": "BTC", "isSpotTradingAllowed": True})
+    assert not _eligible_market("USDCUSDT", {"status": "TRADING", "quoteAsset": "USDT", "baseAsset": "USDC", "isSpotTradingAllowed": True})
+    assert not _eligible_market("BTCUPUSDT", {"status": "TRADING", "quoteAsset": "USDT", "baseAsset": "BTCUP", "isSpotTradingAllowed": True})
+    assert not _eligible_market("BTCUSDT", {"status": "BREAK", "quoteAsset": "USDT", "baseAsset": "BTC", "isSpotTradingAllowed": True})
 
 
 def test_frame_metrics_uses_only_closed_frame_input():
