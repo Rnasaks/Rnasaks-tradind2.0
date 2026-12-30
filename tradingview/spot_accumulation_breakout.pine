@@ -35,9 +35,10 @@ dominanceVerified = not na(btcDom) and not na(usdtDom) and not na(usdtDomEma)
 dominanceBlock = dominanceVerified and usdtDom > usdtDomEma
 
 swingLow = ta.lowest(low,10)[1]
-swingHigh = ta.highest(high,50)[1]
+macroSupply = request.security(syminfo.tickerid,"D",ta.highest(high,50)[1],lookahead=barmerge.lookahead_on)
 riskPerUnit = close-swingLow
-rrTp1 = riskPerUnit > syminfo.mintick ? (swingHigh-close)/riskPerUnit : 0.0
+overheadSupply = not na(macroSupply) and macroSupply > close
+rrTp1 = riskPerUnit > syminfo.mintick ? (overheadSupply ? (macroSupply-close)/riskPerUnit : 3.0) : 0.0
 trendScore = bias and emaOK ? 1.0 : 0.0
 liqScore = sweepReclaim or retest ? 1.0 : breakout ? 0.7 : 0.0
 volScore = math.min(1.0,math.max(0.0,(rvol-0.8)/1.7))
