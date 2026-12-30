@@ -2,7 +2,7 @@ name: Python CI
 
 on:
   push:
-    branches: [main, vercel-preview, render-free-advanced-scanner, rnasaks-institutional-spot]
+    branches: [main, vercel-preview, render-free-advanced-scanner, rnasaks-institutional-spot, scanner-data-reliability-20261230]
   pull_request:
     branches: [main]
 
