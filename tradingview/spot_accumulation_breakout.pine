@@ -7,8 +7,10 @@ rvolMin = input.float(1.5, "Minimum RVOL", step=0.1)
 atrLen = input.int(14, "ATR length")
 emaLen = input.int(50, "Execution EMA")
 
+htf4hClose = request.security(syminfo.tickerid,"240",close[1],lookahead=barmerge.lookahead_on)
 htf4hFast = request.security(syminfo.tickerid,"240",ta.ema(close,50)[1],lookahead=barmerge.lookahead_on)
 htf4hSlow = request.security(syminfo.tickerid,"240",ta.ema(close,200)[1],lookahead=barmerge.lookahead_on)
+htf1dClose = request.security(syminfo.tickerid,"D",close[1],lookahead=barmerge.lookahead_on)
 htf1dFast = request.security(syminfo.tickerid,"D",ta.ema(close,50)[1],lookahead=barmerge.lookahead_on)
 htf1dSlow = request.security(syminfo.tickerid,"D",ta.ema(close,200)[1],lookahead=barmerge.lookahead_on)
 htf4hSlopeUp = request.security(syminfo.tickerid,"240",ta.ema(close,50)[1] > ta.ema(close,50)[2],lookahead=barmerge.lookahead_on)
@@ -16,7 +18,7 @@ htf1dSlopeUp = request.security(syminfo.tickerid,"D",ta.ema(close,50)[1] > ta.em
 htf1hClose = request.security(syminfo.tickerid,"60",close[1],lookahead=barmerge.lookahead_on)
 htf1hFast = request.security(syminfo.tickerid,"60",ta.ema(close,50)[1],lookahead=barmerge.lookahead_on)
 htf1hSlow = request.security(syminfo.tickerid,"60",ta.ema(close,200)[1],lookahead=barmerge.lookahead_on)
-bias = htf4hFast > htf4hSlow and htf1dFast > htf1dSlow and htf4hSlopeUp and htf1dSlopeUp
+bias = htf4hClose > htf4hFast and htf4hFast > htf4hSlow and htf1dClose > htf1dFast and htf1dFast > htf1dSlow and htf4hSlopeUp and htf1dSlopeUp
 executionTrend1h = htf1hClose > htf1hFast and htf1hFast > htf1hSlow
 
 atr = ta.atr(atrLen)
