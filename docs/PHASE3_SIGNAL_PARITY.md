@@ -1,6 +1,6 @@
 # Phase 3 — TradingView / Python Signal Parity
 
-Status: **AUDIT COMPLETE; IMPLEMENTATION NOT YET VERIFIED**
+Status: **CORE IMPLEMENTATION IN PROGRESS; NOT RELEASE-VALIDATED**
 
 Audit target: `phase1-signal-audit` at `e44f099f7057c1f5fb4a02a15f8b6e84349bf8a1`.
 
@@ -12,11 +12,11 @@ This document records observed behavior in the current Pine v6 script and Python
 |---|---|---|---|
 | Execution range | 15m chart's prior `rangeLen` bars | 15m prior 20 bars for sweep, but breakout compares 15m close to the 1h prior high | Use one explicitly defined execution-timeframe range reference in both engines. |
 | Breakout | 15m close above 15m prior high, RVOL >= 1.5, ATR expansion | 15m close above 1h prior high and RVOL >= 1.5; no matching expansion condition | Align timeframe, lookback, and volatility condition. |
-| Retest | 15m low tests/reclaims 15m prior high | 15m low tests/reclaims 1h prior high | Define whether retest is an execution-timeframe or 1h level, then implement identically. |
-| HTF trend | 1D + 4H EMA50 above EMA200; EMA50 rising | Same bias plus 1H execution trend; strict audit additionally requires EMA200 rising on 1D/4H | Add explicit matching 1H trend and EMA slope requirements to Pine, or remove them from the Python eligibility contract. |
-| ATR | Pine `ta.atr(14)` (Wilder/RMA) | Pandas EWM with `alpha=1/14, adjust=False` | Match initialization and smoothing exactly; verify against fixed OHLC fixtures. |
-| Structural stop | Lowest low of prior 10 bars | Latest confirmed 2-left/2-right pivot low within lookback and ATR distance limits | Replace the Pine proxy with the same confirmed-pivot algorithm. |
-| TP1 / R:R | Uses 50-day daily high if above entry; otherwise assumes 3R; setup targets separately use 1.5/2.5/3.5 ATR-risk multiples | Requires a confirmed overhead swing high and computes actual reward/risk from pivot stop | Remove synthetic 3R fallback; calculate TP1 from the same confirmed overhead pivot. |
+| Retest | 15m low tests/reclaims 15m prior-20 high, bullish close, RVOL >= 1.0 | Now uses the same 15m level and conditions | Core execution rule aligned in source; still requires golden-fixture verification. |
+| HTF trend | 1D + 4H close above EMA50, EMA50 above EMA200 and EMA50 rising; 1H execution trend | Scanner now uses the same 1D/4H EMA50 slope rule and separate 1H trend gate | Core rule aligned in source; chart-timeframe boundary behavior still needs TradingView export verification. |
+| ATR | Pine `ta.atr(14)` (Wilder/RMA) | Python now uses SMA-seeded Wilder RMA | Formula and seed aligned in source; validate with exported TradingView values. |
+| Structural stop | Now uses strict confirmed 2-left/2-right pivots over 120 bars and 0.25–3.0 ATR stop distance | Confirmed 2-left/2-right pivots over 120 bars and 0.25–3.0 ATR | Source logic aligned; validate edge cases and tie handling. |
+| TP1 / R:R | Now uses nearest confirmed overhead pivot high; no synthetic fallback | Uses nearest confirmed overhead pivot high and actual pivot stop | Source logic aligned; validate identical pivot selection with fixtures. |
 | Candle confirmation | New setup is gated by `barstate.isconfirmed` | Scanner relies on provider's `closed_only=True` input | Preserve both safeguards and test timestamp/candle identity. |
 | Setup lifecycle | Pine emits stateful setup, entry, invalidation and target events | Scanner is a per-scan diagnostic row; lifecycle is managed elsewhere | Keep event lifecycle separate from candidate qualification and verify event inputs against the same setup snapshot. |
 
@@ -46,3 +46,18 @@ This document records observed behavior in the current Pine v6 script and Python
 - Python tests pass and a TradingView-exported comparison shows zero unexplained mismatches on the fixtures.
 - Pine compilation is confirmed in TradingView before webhook activation.
 - No merge or deployment until the parity and chronological out-of-sample release gates pass.
+
+
+## Implementation commits
+
+- Python scanner execution patterns now use the same 15m prior-20 range, bullish retest rule, breakout RVOL/ATR-expansion gates, and HTF/1H trend contract as the Pine source.
+- Python ATR now uses SMA-seeded Wilder RMA to match Pine `ta.atr(14)`; Python score component rounding now matches Pine positive-value `math.round`.
+- Pine now uses strict confirmed 2-left/2-right pivots over the latest 120 bars for stop and TP1, and no longer fabricates a 3R TP1 when overhead structure is absent.
+- Added `tests/test_signal_parity.py` fixtures for ATR calculation, breakout reference, and retest confirmation.
+
+## Known non-parity / release blockers
+
+- External context is not equivalent: Python requires verified funding/OI and dominance context in its hard gate; Pine currently has TradingView dominance context but no matching funding/OI provider. Therefore final candidate eligibility is **not yet parity-equivalent**, even where core price-action rules match.
+- TradingView Pine compilation and chart-export comparison have not been performed. No claim of zero mismatch is made.
+- The 1H request.security behavior at 15m versus 1h chart boundaries must be checked with exported bars before enabling alerts.
+- Python tests have been added but the latest GitHub Actions run has not yet been observed for this commit.
