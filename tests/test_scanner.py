@@ -106,7 +106,7 @@ def test_scanner_exposes_auditable_gate_and_score_breakdown(monkeypatch):
     assert row["diagnostic_gates"]["risk_reward_verified"] is False
     assert row["entry_eligible"] is False
     assert "CONTEXT_UNVERIFIED" in " ".join(row["rejection_reasons"])
-    assert "RISK_REWARD_UNVERIFIED" in row["rejection_reasons"]
+    assert any(reason in row["rejection_reasons"] for reason in ("RR_TP1_BELOW_1_5", "NO_CONFIRMED_STRUCTURAL_STOP", "NO_CONFIRMED_OVERHEAD_TP1"))
     assert "HTF_EMA50_200_SLOPE_NOT_FULLY_ALIGNED" not in row["rejection_reasons"]
     assert isinstance(row["diagnostic_warnings"], list)
     assert row["last_closed_candle_time_15m"] == str(frame.index[-1])
