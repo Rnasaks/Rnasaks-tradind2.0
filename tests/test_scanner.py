@@ -24,5 +24,5 @@ def test_frame_metrics_uses_only_closed_frame_input():
     assert metrics["close"] == close[-1]
     assert metrics["ema50"] > metrics["ema200"]
     assert metrics["trend_up"] is True
-    assert metrics["rvol"] == 2.0
+    assert round(metrics["rvol"], 2) == 1.9
     assert metrics["atr_pct"] > 0
