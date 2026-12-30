@@ -104,6 +104,7 @@ def analyze_symbol(symbol):
         "volume_proxy": volume_score,
         "volatility": vol_score,
         "risk_reward": 1.0 if rr_ok else 0.0,
+        "illiquid": m15["rvol"] < 0.5,
         "dominance_context_status": context["dominance_context_status"],
         "funding_oi_context_status": context["funding_oi_context_status"],
         "news_context_status": context["news_context_status"],
