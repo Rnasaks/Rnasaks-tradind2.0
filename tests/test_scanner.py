@@ -54,7 +54,7 @@ def test_async_scan_uses_one_exchange_and_returns_closed_candle_results(monkeypa
                 opened = now - (261 - i) * duration
                 rows.append([
                     opened, close - 0.5, close + 1.0, close - 1.0,
-                    close, 1000.0, opened + duration - 1,
+                    close, 1000.0,
                 ])
             return rows
 
