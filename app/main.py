@@ -5,7 +5,7 @@ from app.db import connect
 from app.config import settings
 from app.scanner import scan_universe
 
-app=FastAPI(title="RNASAKS Spot Intelligence",version="1.1.0")
+app=FastAPI(title="RNASAKS Advanced Scanner",version="1.2.0")
 app.include_router(router)
 
 telegram_registration_status="not_configured"
@@ -71,7 +71,7 @@ def _notify_scan(report):
 
 @app.get("/")
 def root():
-    return {"name":"RNASAKS Spot Intelligence","mode":"STRICT_ANALYSIS_ONLY",
+    return {"name":"RNASAKS Advanced Scanner","mode":"STRICT_ANALYSIS_ONLY",
             "database":"Neon PostgreSQL required on Vercel","execution":False,
             "scanner":"Top USDT Spot pairs; closed-candle 1D/4H/1H/15m diagnostics"}
 
