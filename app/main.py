@@ -5,13 +5,40 @@ from app.db import connect
 from app.config import settings
 from app.scanner import scan_universe
 
-app=FastAPI(title="RNASAKS Spot Intelligence",version="1.0.0")
+app=FastAPI(title="RNASAKS Spot Intelligence",version="1.1.0")
 app.include_router(router)
+
+
+def _scan_report(limit=None):
+    rows=scan_universe(limit or settings.scan_top_n)
+    candidates=[r for r in rows if r["htf_bias"] and r["range_breakout"] and r["confluence_score"] >= settings.min_confluence_score]
+    return {"status":"completed","symbols_scanned":len(rows),"candidate_count":len(candidates),
+            "candidates":candidates[:20],"diagnostics":rows[:10]}
+
+
+def _notify_scan(report):
+    if not settings.telegram_bot_token or not settings.telegram_target_chat_id:
+        return False
+    import httpx
+    candidates=report["candidates"]
+    lines=[f"{r['symbol']} | score {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f} | ATR {r['atr_pct_15m']:.2f}%"
+           for r in candidates[:8]]
+    body=("RNASAKS | TOP USDT SCAN\n"
+          f"Scanned: {report['symbols_scanned']} | Qualified diagnostics: {len(candidates)}\n"
+          + ("\n".join(lines) if lines else "No candidates passed the diagnostic filters.")
+          + "\nResearch diagnostics only. Not a buy/sell signal. No order placed.")
+    response=httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",
+        json={"chat_id":settings.telegram_target_chat_id,"text":body,"disable_web_page_preview":True},timeout=15)
+    response.raise_for_status()
+    return True
+
 
 @app.get("/")
 def root():
     return {"name":"RNASAKS Spot Intelligence","mode":"STRICT_ANALYSIS_ONLY",
-            "database":"Neon PostgreSQL required on Vercel","execution":False}
+            "database":"Neon PostgreSQL required on Vercel","execution":False,
+            "scanner":"Top USDT Spot pairs; closed-candle 1D/4H/1H/15m diagnostics"}
+
 
 @app.get("/health")
 def health():
@@ -31,6 +58,7 @@ def health():
     return {"status":"ok","mode":"STRICT_ANALYSIS_ONLY","execution":False,
             "telegram_webhook":telegram_status}
 
+
 @app.get("/health/db")
 def health_db():
     try:
@@ -41,13 +69,19 @@ def health_db():
     except Exception as exc:
         return {"status":"error","error_type":type(exc).__name__,"detail":str(exc)[:300]}
 
+
 @app.get("/cron/scan")
 def cron_scan(authorization:str|None=Header(default=None)):
     secret=settings.cron_secret
-    if not secret or authorization!=f"Bearer {secret}": raise HTTPException(401,"Unauthorized cron request")
-    rows=scan_universe(settings.scan_top_n)
-    candidates=[r for r in rows if r["htf_bias"] and r["range_breakout"]]
-    return {"status":"completed","symbols_scanned":len(rows),"candidates":candidates[:20]}
+    if not secret or authorization!=f"Bearer {secret}":
+        raise HTTPException(401,"Unauthorized cron request")
+    report=_scan_report(settings.scan_top_n)
+    try:
+        report["telegram_notified"]=_notify_scan(report)
+    except Exception:
+        report["telegram_notified"]=False
+    return report
+
 
 @app.post("/telegram/webhook")
 async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|None=Header(default=None)):
@@ -57,12 +91,13 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
     message=update.get("message") or update.get("edited_message") or {}
     chat=message.get("chat",{})
     incoming=(message.get("text") or "").strip()
-    if str(chat.get("id"))!=str(settings.telegram_target_chat_id): raise HTTPException(403,"Unauthorized Telegram chat")
+    if str(chat.get("id"))!=str(settings.telegram_target_chat_id):
+        raise HTTPException(403,"Unauthorized Telegram chat")
     cmd=incoming.split()[0].split("@")[0].lower() if incoming else ""
     con=connect()
     try:
         if cmd=="/start":
-            answer="RNASAKS Spot Intelligence\nAnalysis-only | Cash Spot | No exchange execution\n/status /signals /perf /pause /resume /tune"
+            answer="RNASAKS Spot Intelligence\nAnalysis-only | Cash Spot | No exchange execution\n/status /signals /perf /scan /pause /resume /tune"
         elif cmd=="/status":
             total=con.execute("SELECT COUNT(*) AS n FROM rnasaks_events").fetchone()["n"]
             opened=con.execute("SELECT COUNT(*) AS n FROM rnasaks_paper_positions WHERE state='OPEN'").fetchone()["n"]
@@ -73,10 +108,16 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
         elif cmd=="/perf":
             rows=con.execute("SELECT realized_pnl FROM rnasaks_paper_positions WHERE state='CLOSED' ORDER BY opened_at").fetchall()
             pnls=[float(r["realized_pnl"] or 0) for r in rows]
-            wins=[x for x in pnls if x>0]; losses=[x for x in pnls if x<0]
-            total=sum(pnls); curve=float(settings.paper_equity_usdt); peak=curve; maxdd=0.0
+            wins=[x for x in pnls if x>0]
+            losses=[x for x in pnls if x<0]
+            total=sum(pnls)
+            curve=float(settings.paper_equity_usdt)
+            peak=curve
+            maxdd=0.0
             for pnl in pnls:
-                curve+=pnl; peak=max(peak,curve); maxdd=min(maxdd,curve/peak-1 if peak else 0)
+                curve+=pnl
+                peak=max(peak,curve)
+                maxdd=min(maxdd,curve/peak-1 if peak else 0)
             pf=(sum(wins)/abs(sum(losses))) if losses else ("infinity" if wins else "n/a")
             wr=len(wins)/len(pnls)*100 if pnls else 0
             exp=total/len(pnls) if pnls else 0
@@ -84,20 +125,38 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
                     f"Expectancy: {exp:.4f} USDT/trade\nProfit factor: {pf}\n"
                     f"Net PnL: {total:.4f} USDT\nMax drawdown: {abs(maxdd)*100:.2f}%\n"
                     "Paper results only; not independently validated.")
+        elif cmd=="/scan":
+            con.close()
+            report=_scan_report(settings.scan_top_n)
+            candidates=report["candidates"]
+            lines=[f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
+                   for r in candidates[:10]]
+            answer=(f"Top USDT Spot scan: {report['symbols_scanned']} pairs\n"
+                    f"Qualified diagnostics: {len(candidates)}\n"
+                    + ("\n".join(lines) if lines else "No candidates passed filters.")
+                    + "\nDiagnostics only; no buy/sell signal or order.")
         elif cmd in {"/pause","/resume"}:
             value="true" if cmd=="/pause" else "false"
             if os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or os.getenv("NEON_DATABASE_URL"):
                 con.execute("INSERT INTO rnasaks_kv(key,value) VALUES('paused',%s) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",(value,))
-            else: con.execute("INSERT OR REPLACE INTO rnasaks_kv(key,value) VALUES(?,?)",( "paused",value))
-            con.commit(); answer="Scanner paused." if value=="true" else "Scanner resumed. Analysis-only remains enforced."
+            else:
+                con.execute("INSERT OR REPLACE INTO rnasaks_kv(key,value) VALUES(?,?)",("paused",value))
+            con.commit()
+            answer="Scanner paused." if value=="true" else "Scanner resumed. Analysis-only remains enforced."
         elif cmd=="/tune":
             answer="Runtime tuning is locked. Change reviewed Vercel environment variables and redeploy."
-        else: answer="Unknown command. Use /status /signals /perf /pause /resume /tune"
-    finally: con.close()
+        else:
+            answer="Unknown command. Use /status /signals /perf /scan /pause /resume /tune"
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
     import httpx
     httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",
-               json={"chat_id":settings.telegram_target_chat_id,"text":answer},timeout=10).raise_for_status()
+               json={"chat_id":settings.telegram_target_chat_id,"text":answer},timeout=15).raise_for_status()
     return {"ok":True}
+
 
 @app.post("/telegram/register")
 def register_telegram_webhook(x_setup_secret:str|None=Header(default=None)):
@@ -106,7 +165,8 @@ def register_telegram_webhook(x_setup_secret:str|None=Header(default=None)):
     if not settings.telegram_bot_token or not settings.telegram_webhook_secret:
         raise HTTPException(503,"Telegram token and webhook secret must be configured")
     host=os.getenv("VERCEL_PROJECT_PRODUCTION_URL") or os.getenv("VERCEL_URL")
-    if not host: raise HTTPException(503,"Vercel deployment URL unavailable")
+    if not host:
+        raise HTTPException(503,"Vercel deployment URL unavailable")
     url="https://"+host+"/telegram/webhook"
     import httpx
     response=httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/setWebhook",
