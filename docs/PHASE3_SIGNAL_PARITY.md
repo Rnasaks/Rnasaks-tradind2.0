@@ -40,7 +40,7 @@ Python tests load this same fixture file and compare actual outputs with its exp
 
 ## Known release blockers
 
-- Pine has not been compiled in TradingView by this workflow. The new Data Window parity series are source changes only until TradingView compilation and export are confirmed.
+- Pine has not been compiled in TradingView by this workflow. The new Data Window parity series and 120-candle pivot-window correction are source changes only until TradingView compilation and export are confirmed.
 - No TradingView-exported golden-fixture comparison is attached; zero Pine/Python mismatches have **not** been demonstrated.
 - Pine and Python external context are not equivalent: Python requires verified funding/OI and dominance; Pine does not have a matching funding/OI provider. Final candidate eligibility is therefore not fully parity-equivalent.
 - 1H `request.security` behavior at 15m versus 1h chart boundaries still requires exported-bar verification.
@@ -49,7 +49,7 @@ Python tests load this same fixture file and compare actual outputs with its exp
 ## Validation evidence
 
 - The Python golden fixture tests validate deterministic pattern booleans, structural stop, TP1, R:R and fail-closed missing-target behavior.
-- GitHub Actions on commit `3e20de84b61808393597c7eb83615c704fa3b8e3` completed successfully: **36 passed, 2 warnings** on Python 3.13. A parallel Python 3.11 workflow also completed successfully with **36 passed, 2 warnings**.
+- GitHub Actions on latest verified commit `b08c082ace088da4ece051e15566a67d2ad7cbc2` completed successfully: **39 passed, 2 warnings** on Python 3.13 and **39 passed, 2 warnings** on Python 3.11. The general CI workflow also passed 39 tests.
 - Python tests do not compile Pine and do not establish TradingView parity.
 
 ## Release policy
