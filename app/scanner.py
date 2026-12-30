@@ -1,6 +1,7 @@
 """Multi-timeframe Binance Spot scanner. Diagnostics only; never generates orders."""
 import logging
 import math
+import time
 import asyncio
 import pandas as pd
 import ccxt.async_support as async_ccxt
