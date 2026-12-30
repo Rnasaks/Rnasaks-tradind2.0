@@ -2,7 +2,7 @@
 import logging
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 import pandas as pd
 from app.dual_market import top_usdt_symbols, fetch_ohlcv_with_provider
@@ -92,27 +92,70 @@ def analyze_symbol(symbol):
 
 def scan_universe(limit=50, include_report=False):
     started = time.monotonic()
-    symbols = top_usdt_symbols(limit)
+    limit = max(1, min(int(limit), 100))
+    # Scan beyond the requested target so recently listed or provider-unsupported
+    # pairs do not reduce the number of data-complete symbols in the final set.
+    pool_size = min(100, max(limit, limit + max(10, limit // 2)))
+    symbols = top_usdt_symbols(pool_size)
     results = []
     failures = Counter()
+    attempted = 0
+    next_index = 0
+    pending = {}
+
+    def submit_next(pool):
+        nonlocal next_index
+        while (next_index < len(symbols)
+               and len(results) + len(pending) < limit
+               and len(pending) < MAX_SCAN_WORKERS):
+            symbol = symbols[next_index]
+            next_index += 1
+            pending[pool.submit(analyze_symbol, symbol)] = symbol
+
     with ThreadPoolExecutor(max_workers=MAX_SCAN_WORKERS) as pool:
-        pending = {pool.submit(analyze_symbol, symbol): symbol for symbol in symbols}
-        for future in as_completed(pending):
-            symbol = pending[future]
-            try:
-                results.append(future.result())
-            except Exception as exc:
-                reason = str(exc).splitlines()[0][:120] or type(exc).__name__
-                failures[f"{type(exc).__name__}: {reason}"] += 1
-                log.warning("scan failed %s: %s", symbol, reason)
+        submit_next(pool)
+        while pending and len(results) < limit:
+            done, _ = wait(tuple(pending), return_when=FIRST_COMPLETED)
+            for future in done:
+                symbol = pending.pop(future)
+                attempted += 1
+                try:
+                    results.append(future.result())
+                except Exception as exc:
+                    reason = str(exc).splitlines()[0][:160] or type(exc).__name__
+                    failures[f"{type(exc).__name__}: {reason}"] += 1
+                    log.warning("scan failed %s: %s", symbol, reason)
+            if len(results) < limit:
+                submit_next(pool)
+
+        # The executor waits for already-running requests. Record their outcomes
+        # too, but never return more than the requested number of symbols.
+        remaining = list(pending.items())
+    for future, symbol in remaining:
+        if future.cancelled():
+            continue
+        attempted += 1
+        try:
+            row = future.result()
+            if len(results) < limit:
+                results.append(row)
+        except Exception as exc:
+            reason = str(exc).splitlines()[0][:160] or type(exc).__name__
+            failures[f"{type(exc).__name__}: {reason}"] += 1
+            log.warning("scan failed %s: %s", symbol, reason)
+
     results.sort(key=lambda r: (r["confluence_score"], r["rvol_15m"]), reverse=True)
     report = {
-        "results": results,
-        "requested_symbols": len(symbols),
-        "successful_symbols": len(results),
-        "failed_symbols": len(symbols) - len(results),
+        "results": results[:limit],
+        "requested_symbols": limit,
+        "candidate_pool_size": len(symbols),
+        "attempted_symbols": attempted,
+        "successful_symbols": len(results[:limit]),
+        "failed_symbols": attempted - len(results[:limit]),
+        "unscanned_symbols": max(0, len(symbols) - attempted),
+        "universe_exhausted": len(results) < limit and attempted >= len(symbols),
         "failure_reasons": dict(failures),
         "duration_seconds": round(time.monotonic() - started, 2),
         "workers": MAX_SCAN_WORKERS,
     }
-    return report if include_report else results
+    return report if include_report else report["results"]
