@@ -7,7 +7,7 @@ from app.quant import score_setup
 from app.market import crosscheck_tv_close
 from app.notifications import send_setup_alert,send_lifecycle,send_text
 from app.portfolio import create_paper_entry
-from app.lifecycle import mark_paper_positions
+from app.lifecycle import mark_paper_positions\nfrom app.context import funding_oi_context
 
 router=APIRouter()
 class TradingViewEvent(BaseModel):
@@ -48,7 +48,7 @@ def tradingview_webhook(event:TradingViewEvent):
     meta["confirmed"]=event.confirmed
     setup_id=str(meta.get("setup_id") or f"{event.ticker}-{event.timeframe}-{event.candle_time}")[:180]
     setup_hash=hashlib.sha256(setup_id.encode()).hexdigest()
-    result=score_setup(meta,settings.min_confluence_score)
+    meta.update(funding_oi_context(event.ticker))\n    result=score_setup(meta,settings.min_confluence_score)
     inserted=record_event(event.event_id,setup_hash,event.ticker,event.event_type,event.candle_time,now,
                           event.model_dump(exclude={"auth"}),result.total,status=("APPROVED" if event.event_type=="SETUP_READY" and result.accepted else "REJECTED" if event.event_type=="SETUP_READY" else "LIFECYCLE"))
     if not inserted: return {"status":"DUPLICATE_OR_PAUSED","score":result.total}
@@ -70,5 +70,5 @@ def tradingview_webhook(event:TradingViewEvent):
         mark_paper_positions(event.ticker,event.price,now)
         notification=send_lifecycle(event.event_type,event.ticker,event.timeframe,event.price,setup_hash)
     return {"status":"ACCEPTED" if result.accepted else "LIFECYCLE_RECORDED",
-            "score":result.total,"components":result.components,"reasons":result.reasons,
+            "score":result.total,"components":result.components,"reasons":result.reasons,"warnings":result.warnings,
             "setup_hash":setup_hash,"telegram":notification}
