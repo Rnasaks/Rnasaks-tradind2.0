@@ -26,3 +26,28 @@ def test_frame_metrics_uses_only_closed_frame_input():
     assert metrics["trend_up"] is True
     assert round(metrics["rvol"], 2) == 1.9
     assert metrics["atr_pct"] > 0
+
+
+def test_scan_universe_reports_successes_failures_and_duration(monkeypatch):
+    import app.scanner as scanner
+
+    monkeypatch.setattr(scanner, "top_usdt_symbols", lambda limit: ["AAAUSDT", "BBBUSDT"])
+
+    def fake_analyze(symbol):
+        if symbol == "AAAUSDT":
+            raise RuntimeError("provider temporarily unavailable")
+        return {
+            "symbol": symbol,
+            "confluence_score": 55,
+            "rvol_15m": 1.2,
+        }
+
+    monkeypatch.setattr(scanner, "analyze_symbol", fake_analyze)
+    report = scanner.scan_universe(2, include_report=True)
+
+    assert report["requested_symbols"] == 2
+    assert report["successful_symbols"] == 1
+    assert report["failed_symbols"] == 1
+    assert report["results"][0]["symbol"] == "BBBUSDT"
+    assert report["duration_seconds"] >= 0
+    assert sum(report["failure_reasons"].values()) == 1
