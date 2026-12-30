@@ -77,7 +77,17 @@ def _scan_report(limit=None):
     rows = scan["results"]
     rejection_counts = {"htf_bias": 0, "range_breakout": 0, "confluence_score": 0}
     candidates = []
+    reason_counts = {}
+    rejection_details = []
     for row in rows:
+        reasons = row.get("rejection_reasons", [])
+        for reason in reasons:
+            reason_counts[reason] = reason_counts.get(reason, 0) + 1
+        if reasons:
+            rejection_details.append({"symbol": row.get("symbol"), "reasons": reasons,
+                                      "score": row.get("confluence_score"),
+                                      "score_max_available": row.get("score_max_available", 100),
+                                      "gates": row.get("diagnostic_gates", {})})
         if not row["htf_bias"]:
             rejection_counts["htf_bias"] += 1
         if not row["range_breakout"]:
@@ -98,6 +108,8 @@ def _scan_report(limit=None):
         "universe_exhausted": scan["universe_exhausted"],
         "failure_reasons": scan["failure_reasons"],
         "rejection_counts": rejection_counts,
+        "rejection_reason_counts": dict(sorted(reason_counts.items(), key=lambda item: (-item[1], item[0]))),
+        "rejection_details": rejection_details[:50],
         "duration_seconds": scan["duration_seconds"],
         "workers": scan["workers"],
         "candidate_count": len(candidates),
@@ -218,6 +230,7 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
                 lines=[f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
                        for r in candidates[:10]]
                 rejects=report["rejection_counts"]
+                reason_summary=", ".join(f"{reason}={count}" for reason,count in list(report.get("rejection_reason_counts", {}).items())[:5]) or "none"
                 failure_text=", ".join(
                     f"{reason} ({count})"
                     for reason,count in sorted(report["failure_reasons"].items(), key=lambda item: item[1], reverse=True)[:3]
@@ -227,7 +240,8 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
                         f"Pairs attempted: {report['symbols_attempted']} | Failed: {report['symbols_failed']}\n"
                         f"Scan duration: {report['duration_seconds']:.1f}s\n"
                         f"Qualified diagnostics: {len(candidates)}\n"
-                        f"Filter rejects: HTF {rejects['htf_bias']}, breakout {rejects['range_breakout']}, score {rejects['confluence_score']}\n"
+                        f"Filter rejects (overlapping): HTF {rejects['htf_bias']}, breakout {rejects['range_breakout']}, score {rejects['confluence_score']}\n"
+                        f"Top rejection reasons: {reason_summary}\n"
                         f"Data errors: {failure_text}\n"
                         + ("\n".join(lines) if lines else "No candidates passed filters.")
                         + "\nDiagnostics only; no buy/sell signal or order.")
