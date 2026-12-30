@@ -75,17 +75,29 @@ def register_render_telegram_webhook():
 def _scan_report(limit=None):
     scan = scan_universe(limit or settings.scan_top_n, include_report=True)
     rows = scan["results"]
-    candidates = [
-        r for r in rows
-        if r["htf_bias"] and r["range_breakout"]
-        and r["confluence_score"] >= settings.min_confluence_score
-    ]
+    rejection_counts = {"htf_bias": 0, "range_breakout": 0, "confluence_score": 0}
+    candidates = []
+    for row in rows:
+        if not row["htf_bias"]:
+            rejection_counts["htf_bias"] += 1
+        if not row["range_breakout"]:
+            rejection_counts["range_breakout"] += 1
+        if row["confluence_score"] < settings.min_confluence_score:
+            rejection_counts["confluence_score"] += 1
+        if (row["htf_bias"] and row["range_breakout"]
+                and row["confluence_score"] >= settings.min_confluence_score):
+            candidates.append(row)
     return {
         "status": "completed",
         "symbols_requested": scan["requested_symbols"],
         "symbols_scanned": scan["successful_symbols"],
+        "symbols_attempted": scan["attempted_symbols"],
+        "candidate_pool_size": scan["candidate_pool_size"],
         "symbols_failed": scan["failed_symbols"],
+        "symbols_unscanned": scan["unscanned_symbols"],
+        "universe_exhausted": scan["universe_exhausted"],
         "failure_reasons": scan["failure_reasons"],
+        "rejection_counts": rejection_counts,
         "duration_seconds": scan["duration_seconds"],
         "workers": scan["workers"],
         "candidate_count": len(candidates),
@@ -205,13 +217,20 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
                 candidates=report["candidates"]
                 lines=[f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
                        for r in candidates[:10]]
-                answer=(f"RNASAKS ADVANCED SCANNER\\n"
-                        f"Top USDT Spot scan: {report['symbols_scanned']}/{report['symbols_requested']} pairs\\n"
-                        f"Failed pairs: {report['symbols_failed']}\\n"
-                        f"Scan duration: {report['duration_seconds']:.1f}s\\n"
-                        f"Qualified diagnostics: {len(candidates)}\\n"
-                        + ("\\n".join(lines) if lines else "No candidates passed filters.")
-                        + "\\nDiagnostics only; no buy/sell signal or order.")
+                rejects=report["rejection_counts"]
+                failure_text=", ".join(
+                    f"{reason} ({count})"
+                    for reason,count in sorted(report["failure_reasons"].items(), key=lambda item: item[1], reverse=True)[:3]
+                ) or "none"
+                answer=(f"RNASAKS ADVANCED SCANNER\n"
+                        f"Data-complete pairs: {report['symbols_scanned']}/{report['symbols_requested']}\n"
+                        f"Pairs attempted: {report['symbols_attempted']} | Failed: {report['symbols_failed']}\n"
+                        f"Scan duration: {report['duration_seconds']:.1f}s\n"
+                        f"Qualified diagnostics: {len(candidates)}\n"
+                        f"Filter rejects: HTF {rejects['htf_bias']}, breakout {rejects['range_breakout']}, score {rejects['confluence_score']}\n"
+                        f"Data errors: {failure_text}\n"
+                        + ("\n".join(lines) if lines else "No candidates passed filters.")
+                        + "\nDiagnostics only; no buy/sell signal or order.")
             except Exception as exc:
                 import logging
                 logging.exception("Telegram /scan failed")

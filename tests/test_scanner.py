@@ -51,3 +51,31 @@ def test_scan_universe_reports_successes_failures_and_duration(monkeypatch):
     assert report["results"][0]["symbol"] == "BBBUSDT"
     assert report["duration_seconds"] >= 0
     assert sum(report["failure_reasons"].values()) == 1
+
+
+def test_scan_universe_backfills_failed_pairs_to_requested_success_count(monkeypatch):
+    import app.scanner as scanner
+
+    monkeypatch.setattr(
+        scanner, "top_usdt_symbols",
+        lambda limit: ["AAAUSDT", "BBBUSDT", "CCCUSDT", "DDDUSDT"],
+    )
+
+    def fake_analyze(symbol):
+        if symbol == "AAAUSDT":
+            raise ValueError("insufficient_closed_candles:120")
+        return {
+            "symbol": symbol,
+            "confluence_score": 80,
+            "rvol_15m": 1.4,
+        }
+
+    monkeypatch.setattr(scanner, "analyze_symbol", fake_analyze)
+    report = scanner.scan_universe(2, include_report=True)
+
+    assert report["requested_symbols"] == 2
+    assert report["successful_symbols"] == 2
+    assert report["attempted_symbols"] == 3
+    assert report["failed_symbols"] == 1
+    assert {row["symbol"] for row in report["results"]} == {"BBBUSDT", "CCCUSDT"}
+    assert report["failure_reasons"] == {"ValueError: insufficient_closed_candles:120": 1}
