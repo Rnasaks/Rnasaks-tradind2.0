@@ -7,6 +7,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import pandas as pd
 from app.quant import score_setup
 from app.qualification import structural_risk_reward
+from app.context import market_context
 from app.dual_market import top_usdt_symbols, fetch_ohlcv_with_provider
 
 log = logging.getLogger(__name__)
@@ -78,6 +79,7 @@ def analyze_symbol(symbol):
     vol_score = 1.0 if volatility_ok else 0.0
     structural = structural_risk_reward(frames["15m"], m15["close"], m15["atr"])
     rr_ok = bool(structural["verified"] and structural["rr_tp1"] >= 1.5)
+    context = market_context()
     quant_score = score_setup({
         "confirmed": True,
         "htf_aligned": bool(htf_strict),
@@ -87,11 +89,11 @@ def analyze_symbol(symbol):
         "volume_proxy": volume_score,
         "volatility": vol_score,
         "risk_reward": 1.0 if rr_ok else 0.0,
-        # These context feeds are not yet integrated into this scanner path.
-        # Unknown is intentionally a hard qualification block, not a bullish assumption.
-        "dominance_context_status": "UNVERIFIED",
-        "funding_oi_context_status": "UNVERIFIED",
-        "news_context_status": "UNVERIFIED",
+        "dominance_context_status": context["dominance_context_status"],
+        "funding_oi_context_status": context["funding_oi_context_status"],
+        "news_context_status": context["news_context_status"],
+        "dominance_block": context.get("dominance_block", False),
+        "funding_oi_block": context.get("funding_oi_block", False),
     }, threshold=78)
     components = {
         "trend_structure": trend_score, "liquidity_retest": liquidity_score,
@@ -111,8 +113,9 @@ def analyze_symbol(symbol):
         "score_threshold_78": bool(score >= 78),
         "risk_reward_verified": bool(structural["verified"]),
         "rr_tp1_at_least_1_5": rr_ok,
-        "dominance_context_verified": False,
-        "funding_oi_context_verified": False,
+        "dominance_context_verified": context["dominance_context_status"] == "VERIFIED",
+        "funding_oi_context_verified": context["funding_oi_context_status"] == "VERIFIED",
+        "news_context_verified": context["news_context_status"] == "VERIFIED",
     }
     rejection_reasons = list(quant_score.reasons)
     for reason, failed in (
@@ -141,7 +144,14 @@ def analyze_symbol(symbol):
         "confluence_score": int(score), "score_max_available": 100,
         "score_components": components, "score_component_points": score_points,
         "diagnostic_gates": gates, "rejection_reasons": rejection_reasons,
-        "diagnostic_warnings": diagnostic_warnings,
+        "diagnostic_warnings": diagnostic_warnings + [
+            value for value in (
+                context.get("dominance_warning"),
+                context.get("funding_oi_warning"),
+                context.get("news_context_warning"),
+            ) if value
+        ],
+        "market_context": context,
         "structural_stop": structural["stop"], "structural_tp1": structural["tp1"],
         "risk_reward_tp1": structural["rr_tp1"], "risk_reward_verified": bool(structural["verified"]),
         "execution_trend_1h": bool(h1["trend_up"]),
