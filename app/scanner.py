@@ -5,6 +5,8 @@ from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 import pandas as pd
+from app.quant import score_setup
+from app.qualification import structural_risk_reward
 from app.dual_market import top_usdt_symbols, fetch_ohlcv_with_provider
 
 log = logging.getLogger(__name__)
@@ -74,20 +76,30 @@ def analyze_symbol(symbol):
     liquidity_score = 1.0 if sweep_reclaim or retest else 0.7 if breakout else 0.0
     volume_score = min(1.0, max(0.0, (m15["rvol"] - 0.8) / 1.7))
     vol_score = 1.0 if volatility_ok else 0.0
-    # No verified structural target exists in the scanner-only data path.
-    # Keep R:R at zero and block paper entries until a valid target/stop model exists.
+    structural = structural_risk_reward(frames["15m"], m15["close"], m15["atr"])
+    rr_ok = bool(structural["verified"] and structural["rr_tp1"] >= 1.5)
+    quant_score = score_setup({
+        "confirmed": True,
+        "htf_aligned": bool(htf_strict),
+        "rr_tp1": structural["rr_tp1"] if structural["verified"] else 0.0,
+        "trend_structure": trend_score,
+        "liquidity_retest": liquidity_score,
+        "volume_proxy": volume_score,
+        "volatility": vol_score,
+        "risk_reward": 1.0 if rr_ok else 0.0,
+        # These context feeds are not yet integrated into this scanner path.
+        # Unknown is intentionally a hard qualification block, not a bullish assumption.
+        "dominance_context_status": "UNVERIFIED",
+        "funding_oi_context_status": "UNVERIFIED",
+        "news_context_status": "UNVERIFIED",
+    }, threshold=78)
     components = {
         "trend_structure": trend_score, "liquidity_retest": liquidity_score,
-        "volume_proxy": volume_score, "volatility": vol_score, "risk_reward": 0.0,
+        "volume_proxy": volume_score, "volatility": vol_score,
+        "risk_reward": 1.0 if rr_ok else 0.0,
     }
-    score_points = {
-        "trend_structure": round(30*trend_score),
-        "liquidity_retest": round(25*liquidity_score),
-        "volume_proxy": round(15*volume_score),
-        "volatility": round(10*vol_score),
-        "risk_reward": 0,
-    }
-    score = sum(score_points.values())
+    score_points = quant_score.components
+    score = quant_score.total
     gates = {
         "htf_bias": bool(htf),
         "htf_strict_slope_alignment": bool(htf_strict),
@@ -97,17 +109,24 @@ def analyze_symbol(symbol):
         "retest_proxy": bool(retest),
         "volatility": bool(volatility_ok),
         "score_threshold_78": bool(score >= 78),
-        "risk_reward_verified": False,
+        "risk_reward_verified": bool(structural["verified"]),
+        "rr_tp1_at_least_1_5": rr_ok,
+        "dominance_context_verified": False,
+        "funding_oi_context_verified": False,
     }
-    rejection_reasons = []
-    diagnostic_warnings = []
-    if not htf: rejection_reasons.append("HTF_BIAS_NOT_ALIGNED")
-    if not htf_strict: rejection_reasons.append("HTF_EMA50_200_SLOPE_NOT_FULLY_ALIGNED")
-    if not h1["trend_up"]: rejection_reasons.append("EXECUTION_TREND_1H_NOT_BULLISH")
-    if not (breakout or sweep_reclaim or retest): rejection_reasons.append("NO_QUALIFIED_EXECUTION_PATTERN")
-    if not volatility_ok: rejection_reasons.append("ATR_VOLATILITY_OUT_OF_RANGE")
-    if score < 78: rejection_reasons.append("SCORE_BELOW_78")
-    rejection_reasons.append("RISK_REWARD_UNVERIFIED")
+    rejection_reasons = list(quant_score.reasons)
+    for reason, failed in (
+        ("HTF_BIAS_NOT_ALIGNED", not htf),
+        ("HTF_EMA50_200_SLOPE_NOT_FULLY_ALIGNED", not htf_strict),
+        ("EXECUTION_TREND_1H_NOT_BULLISH", not h1["trend_up"]),
+        ("NO_QUALIFIED_EXECUTION_PATTERN", not (breakout or sweep_reclaim or retest)),
+        ("ATR_VOLATILITY_OUT_OF_RANGE", not volatility_ok),
+    ):
+        if failed and reason not in rejection_reasons:
+            rejection_reasons.append(reason)
+    diagnostic_warnings = list(quant_score.warnings)
+    if structural["reason"] and structural["reason"] not in rejection_reasons:
+        rejection_reasons.append(structural["reason"])
     return {
         "symbol": symbol, "last_price": m15["close"], "htf_bias": bool(htf),
         "htf_strict_slope_alignment": bool(htf_strict),
@@ -119,10 +138,10 @@ def analyze_symbol(symbol):
         "rvol_15m": round(m15["rvol"], 2), "atr_pct_15m": round(atr_pct*100, 3),
         "range_breakout": bool(breakout), "sweep_reclaim": bool(sweep_reclaim),
         "retest_proxy": bool(retest), "volatility_ok": bool(volatility_ok),
-        "confluence_score": int(score), "score_max_available": 80,
+        "confluence_score": int(score), "score_max_available": 100,
         "score_components": components, "score_component_points": score_points,
         "diagnostic_gates": gates, "rejection_reasons": rejection_reasons,
-        "diagnostic_warnings": diagnostic_warnings,
+        "diagnostic_warnings": diagnostic_warnings,\n        "structural_stop": structural["stop"], "structural_tp1": structural["tp1"],\n        "risk_reward_tp1": structural["rr_tp1"], "risk_reward_verified": bool(structural["verified"]),
         "execution_trend_1h": bool(h1["trend_up"]),
         "breakout_reference_1h": float(h1["prior_high"]),
         "sweep_reference_15m": float(m15["prior_low"]),
