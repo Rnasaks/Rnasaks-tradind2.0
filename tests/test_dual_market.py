@@ -1,4 +1,5 @@
 import app.dual_market as market
+import app.market as binance_market
 import pytest
 
 def rows(n=220):
@@ -16,7 +17,6 @@ def test_okx_fallback_when_binance_unavailable(monkeypatch):
     assert provider=="OKX" and len(frame)==220
 
 def test_crosscheck_never_uses_okx(monkeypatch):
-    monkeypatch.setattr(market,"_binance",lambda *a,**k: (_ for _ in ()).throw(RuntimeError("Binance blocked")))
-    monkeypatch.setattr(market,"_okx",lambda *a,**k: (_ for _ in ()).throw(AssertionError("must not call OKX")))
+    monkeypatch.setattr(binance_market,"_get_binance",lambda *a,**k: (_ for _ in ()).throw(RuntimeError("Binance blocked")))
     with pytest.raises(RuntimeError,match="Binance blocked"):
-        market.crosscheck_tv_close("BTCUSDT","15",3600,1.5)
+        binance_market.crosscheck_tv_close("BTCUSDT","15",3600,1.5)
