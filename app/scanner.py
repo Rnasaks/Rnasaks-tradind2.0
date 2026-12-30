@@ -120,7 +120,9 @@ def scan_universe(limit=50, include_report=False):
                 symbol = pending.pop(future)
                 attempted += 1
                 try:
-                    results.append(future.result())
+                    row = future.result()
+                    if len(results) < limit:
+                        results.append(row)
                 except Exception as exc:
                     reason = str(exc).splitlines()[0][:160] or type(exc).__name__
                     failures[f"{type(exc).__name__}: {reason}"] += 1
@@ -151,7 +153,7 @@ def scan_universe(limit=50, include_report=False):
         "candidate_pool_size": len(symbols),
         "attempted_symbols": attempted,
         "successful_symbols": len(results[:limit]),
-        "failed_symbols": attempted - len(results[:limit]),
+        "failed_symbols": sum(failures.values()),
         "unscanned_symbols": max(0, len(symbols) - attempted),
         "universe_exhausted": len(results) < limit and attempted >= len(symbols),
         "failure_reasons": dict(failures),
