@@ -57,3 +57,65 @@ def test_retest_requires_reclaim_and_bullish_close():
     })
     assert patterns["retest"] is True
     assert patterns["breakout"] is False
+
+
+import json
+from pathlib import Path
+
+import pandas as pd
+
+from app.qualification import structural_risk_reward
+from app.scanner import _execution_patterns
+
+
+FIXTURE_PATH = Path(__file__).parent / "fixtures" / "golden_15m.json"
+
+
+def load_fixture():
+    return json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+
+
+def test_golden_ohlcv_pattern_cases_match_contract():
+    fixture = load_fixture()
+    base = fixture["base_ohlcv"]
+    prior_high = max(row["high"] for row in base[-20:])
+    prior_low = min(row["low"] for row in base[-20:])
+
+    for case in fixture["cases"]:
+        rows = [dict(row) for row in base]
+        rows[-1] = case["last"]
+        frame = pd.DataFrame(rows).rename(columns={
+            "open": "Open", "high": "High", "low": "Low",
+            "close": "Close", "volume": "Volume",
+        })
+        metrics = {
+            "prior_high": prior_high,
+            "prior_low": prior_low,
+            **case["metrics"],
+        }
+        actual = _execution_patterns(frame, metrics)
+        assert actual == case["expected"], case["id"]
+
+
+def test_golden_structural_stop_target_and_rr_match_contract():
+    fixture = load_fixture()["structural_case"]
+    frame = pd.DataFrame({"High": fixture["highs"], "Low": fixture["lows"]})
+    actual = structural_risk_reward(
+        frame,
+        entry=fixture["entry"],
+        atr=fixture["atr"],
+    )
+    expected = fixture["expected"]
+    assert actual["verified"] is expected["verified"]
+    assert actual["stop"] == expected["stop"]
+    assert actual["tp1"] == expected["tp1"]
+    assert actual["rr_tp1"] == expected["rr_tp1"]
+
+
+def test_golden_structural_case_fails_closed_without_overhead_target():
+    fixture = load_fixture()["structural_case"]
+    frame = pd.DataFrame({"High": [101.0] * len(fixture["highs"]), "Low": fixture["lows"]})
+    actual = structural_risk_reward(frame, entry=fixture["entry"], atr=fixture["atr"])
+    assert actual["verified"] is False
+    assert actual["tp1"] is None
+    assert actual["reason"] == "NO_CONFIRMED_OVERHEAD_TP1"
