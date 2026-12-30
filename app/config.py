@@ -1,4 +1,5 @@
 import json
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings,SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -8,6 +9,7 @@ class Settings(BaseSettings):
     webhook_secret:str=""
     telegram_bot_token:str=""
     telegram_chat_id:str=""
+    telegram_target_chat_id:str=Field(default="",validation_alias=AliasChoices("TELEGRAM_TARGET_CHAT_ID","TELEGRAM_CHAT_ID"))
     telegram_allowed_user_ids:str=""
     telegram_webhook_secret:str=""
     cron_secret:str=""
@@ -26,7 +28,7 @@ class Settings(BaseSettings):
     alerts_enabled:bool=False
 
     @property
-    def telegram_target_chat_id(self):
+    def resolved_telegram_target_chat_id(self):
         if self.telegram_chat_id: return self.telegram_chat_id
         raw=self.telegram_allowed_user_ids.strip()
         if not raw: return ""
