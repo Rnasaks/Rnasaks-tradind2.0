@@ -105,5 +105,7 @@ def test_scanner_exposes_auditable_gate_and_score_breakdown(monkeypatch):
     assert row["score_component_points"]["risk_reward"] == 0
     assert row["diagnostic_gates"]["risk_reward_verified"] is False
     assert "RISK_REWARD_UNVERIFIED" in row["rejection_reasons"]
+    assert "HTF_EMA50_200_SLOPE_NOT_FULLY_ALIGNED" not in row["rejection_reasons"]
+    assert isinstance(row["diagnostic_warnings"], list)
     assert row["last_closed_candle_time_15m"] == str(frame.index[-1])
     assert "htf_strict_slope_alignment" in row["diagnostic_gates"]
