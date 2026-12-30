@@ -1,16 +1,17 @@
 import os
+import asyncio
 from fastapi import FastAPI, Header, HTTPException, Request
 from app.webhook import router
 from app.db import connect
 from app.config import settings
-from app.scanner import scan_universe
+from app.scanner import scan_universe_async
 
 app=FastAPI(title="RNASAKS Spot Intelligence",version="1.1.0")
 app.include_router(router)
 
 
-def _scan_report(limit=None):
-    rows=scan_universe(limit or settings.scan_top_n)
+async def _scan_report(limit=None):
+    rows=await asyncio.wait_for(\n        scan_universe_async(limit or settings.scan_top_n, concurrency=8),\n        timeout=180,\n    )
     candidates=[r for r in rows if r["htf_bias"] and r["range_breakout"] and r["confluence_score"] >= settings.min_confluence_score]
     return {"status":"completed","symbols_scanned":len(rows),"candidate_count":len(candidates),
             "candidates":candidates[:20],"diagnostics":rows[:10]}
@@ -42,21 +43,12 @@ def root():
 
 @app.get("/health")
 def health():
-    telegram_status="not_registered"
-    if os.getenv("VERCEL_ENV")=="production" and settings.telegram_bot_token and settings.telegram_webhook_secret:
-        host=os.getenv("VERCEL_PROJECT_PRODUCTION_URL")
-        if host:
-            try:
-                import httpx
-                response=httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/setWebhook",
-                    json={"url":"https://"+host+"/telegram/webhook",
-                          "secret_token":settings.telegram_webhook_secret,
-                          "allowed_updates":["message"]},timeout=10)
-                telegram_status="registered" if response.json().get("ok") else "registration_failed"
-            except Exception:
-                telegram_status="registration_failed"
+    # Health checks must be read-only; webhook registration is explicit via /telegram/register.
+    configured = bool(settings.telegram_bot_token and settings.telegram_webhook_secret
+                      and settings.telegram_target_chat_id)
     return {"status":"ok","mode":"STRICT_ANALYSIS_ONLY","execution":False,
-            "telegram_webhook":telegram_status}
+            "telegram_webhook":"configured" if configured else "configuration_missing",
+            "webhook_registration":"use POST /telegram/register"}
 
 
 @app.get("/health/db")
@@ -71,11 +63,11 @@ def health_db():
 
 
 @app.get("/cron/scan")
-def cron_scan(authorization:str|None=Header(default=None)):
+async def cron_scan(authorization:str|None=Header(default=None)):
     secret=settings.cron_secret
     if not secret or authorization!=f"Bearer {secret}":
         raise HTTPException(401,"Unauthorized cron request")
-    report=_scan_report(settings.scan_top_n)
+    report=await _scan_report(settings.scan_top_n)
     try:
         report["telegram_notified"]=_notify_scan(report)
     except Exception:
@@ -127,14 +119,18 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
                     "Paper results only; not independently validated.")
         elif cmd=="/scan":
             con.close()
-            report=_scan_report(settings.scan_top_n)
-            candidates=report["candidates"]
-            lines=[f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
-                   for r in candidates[:10]]
-            answer=(f"Top USDT Spot scan: {report['symbols_scanned']} pairs\n"
-                    f"Qualified diagnostics: {len(candidates)}\n"
-                    + ("\n".join(lines) if lines else "No candidates passed filters.")
-                    + "\nDiagnostics only; no buy/sell signal or order.")
+            try:
+                report=await _scan_report(settings.scan_top_n)
+                candidates=report["candidates"]
+                lines=[f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
+                       for r in candidates[:10]]
+                answer=(f"Top USDT Spot scan: {report['symbols_scanned']} pairs\n"
+                        f"Qualified diagnostics: {len(candidates)}\n"
+                        + ("\n".join(lines) if lines else "No candidates passed filters.")
+                        + "\nDiagnostics only; no buy/sell signal or order.")
+            except Exception as exc:
+                answer=(f"Scan unavailable ({type(exc).__name__}). "
+                        "The request was stopped safely before the webhook timeout; please retry later.")
         elif cmd in {"/pause","/resume"}:
             value="true" if cmd=="/pause" else "false"
             if os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or os.getenv("NEON_DATABASE_URL"):
@@ -153,8 +149,12 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
         except Exception:
             pass
     import httpx
-    httpx.post(f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",
-               json={"chat_id":settings.telegram_target_chat_id,"text":answer},timeout=15).raise_for_status()
+    async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
+        response=await client.post(
+            f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",
+            json={"chat_id":settings.telegram_target_chat_id,"text":answer},
+        )
+        response.raise_for_status()
     return {"ok":True}
 
 

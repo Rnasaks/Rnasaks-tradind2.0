@@ -26,3 +26,46 @@ def test_frame_metrics_uses_only_closed_frame_input():
     assert metrics["trend_up"] is True
     assert round(metrics["rvol"], 2) == 1.9
     assert metrics["atr_pct"] > 0
+
+
+def test_async_scan_uses_one_exchange_and_returns_closed_candle_results(monkeypatch):
+    import asyncio
+    import time
+    import app.scanner as scanner
+
+    class FakeExchange:
+        async def load_markets(self):
+            return {
+                "BTC/USDT": {
+                    "spot": True, "quote": "USDT", "base": "BTC", "active": True
+                }
+            }
+
+        async def fetch_tickers(self):
+            return {"BTC/USDT": {"quoteVolume": "1000000"}}
+
+        async def fetch_ohlcv(self, symbol, timeframe, limit):
+            from app.market import TIMEFRAME_SECONDS
+            duration = TIMEFRAME_SECONDS[timeframe] * 1000
+            now = int(time.time() * 1000)
+            rows = []
+            for i in range(260):
+                close = 100.0 + i * 0.25
+                opened = now - (261 - i) * duration
+                rows.append([
+                    opened, close - 0.5, close + 1.0, close - 1.0,
+                    close, 1000.0,
+                ])
+            return rows
+
+        async def close(self):
+            self.closed = True
+
+    fake = FakeExchange()
+    monkeypatch.setattr(scanner.async_ccxt, "binance", lambda config: fake)
+    result = asyncio.run(scanner.scan_universe_async(limit=1, concurrency=2))
+
+    assert len(result) == 1
+    assert result[0]["symbol"] == "BTC/USDT"
+    assert result[0]["diagnostic_only"] is True
+    assert fake.closed is True
