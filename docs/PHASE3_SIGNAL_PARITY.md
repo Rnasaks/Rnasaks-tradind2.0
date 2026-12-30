@@ -14,7 +14,7 @@ Branch: `phase1-signal-audit`
 6. **Sweep-reclaim:** current low < prior low, close > prior low and close > open.
 7. **HTF trend:** 1D and 4H close > EMA50 > EMA200, with rising EMA50. 1H execution trend is a separate gate.
 8. **ATR:** 14-period Wilder RMA, SMA-seeded; ATR expansion compares current ATR/close with its 50-period SMA baseline.
-9. **Structure:** strict 2-left/2-right confirmed pivots within the latest 120 execution candles. Stop must be below entry and 0.25–3.0 ATR away. TP1 is the nearest confirmed overhead pivot high. No synthetic target.
+9. **Structure:** strict 2-left/2-right confirmed pivots within the latest 120 execution candles. Pine pivot scan bounds were adjusted to match the Python 120-candle window. Stop must be below entry and 0.25–3.0 ATR away. TP1 is the nearest confirmed overhead pivot high. No synthetic target.
 10. **Risk:** risk = entry - stop; reward = TP1 - entry; R:R = reward / risk. Non-positive risk/reward is invalid; qualification requires R:R >= 1.5.
 11. **Scoring:** use identical normalized inputs, component weights, rounding and hard rejection gates. Score is a deterministic rule score, not a win probability.
 
@@ -30,7 +30,7 @@ The fixture contains:
 
 Python tests load this same fixture file and compare actual outputs with its expected contract. This provides deterministic regression coverage for the Python implementation and a stable source dataset for a manual TradingView comparison. It does **not** establish Pine parity by itself.
 
-## TradingView comparison procedure (manual gate)
+## Export comparison tool\n\nA deterministic CSV comparator is available at `tools/compare_tradingview_export.py`. It recalculates the Python 15m contract from exported OHLCV and compares the available Pine Data Window series, including ATR, RVOL, pattern booleans, structural stop/TP1 and R:R. It reports missing Pine columns as `NOT_COMPARABLE`; missing fields never count as passing. The input must contain at least 205 ordered, closed 15m OHLCV rows.\n\nRun:\n\n```bash\npython tools/compare_tradingview_export.py tradingview_export.csv --output parity_report.json\n```\n\nExit code `0` means every supported field was present and matched within tolerance. Exit code `2` means a mismatch or incomplete export. The tool cannot validate HTF provider context, Pine compilation, or profitability.\n\n## TradingView comparison procedure (manual gate)
 
 1. Open `tradingview/spot_accumulation_breakout.pine` in Pine Editor and compile it in TradingView.
 2. Load the exact fixture OHLCV sequence on a 15m chart, preserving candle order and closed-candle state. If direct fixture injection is unavailable, export chart data and record the exact symbol/timeframe/timestamp mapping before comparing; do not substitute unrelated live bars.
