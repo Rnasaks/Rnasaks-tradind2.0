@@ -98,6 +98,11 @@ def test_scanner_exposes_auditable_gate_and_score_breakdown(monkeypatch):
     }, index=pd.date_range("2025-01-01", periods=n, freq="15min", tz="UTC"))
 
     monkeypatch.setattr(scanner, "fetch_ohlcv_with_provider", lambda *args, **kwargs: (frame.copy(), "BINANCE"))
+    monkeypatch.setattr(scanner, "market_context", lambda: {
+        "dominance_context_status": "UNVERIFIED", "funding_oi_context_status": "UNVERIFIED",
+        "news_context_status": "UNVERIFIED", "dominance_warning": "test",
+        "funding_oi_warning": "test", "news_context_warning": "test",
+    })
     row = scanner.analyze_symbol("AAAUSDT")
 
     assert row["score_max_available"] == 100
