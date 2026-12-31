@@ -5,8 +5,10 @@ from app.webhook import router
 from app.db import connect
 from app.config import settings
 from app.scanner import scan_universe
+from app.telemetry import capture_event, configure_posthog
 
 app=FastAPI(title="RNASAKS Advanced Scanner",version="1.2.0")
+configure_posthog(app)
 app.include_router(router)
 
 telegram_registration_status="not_configured"
@@ -136,7 +138,8 @@ def root():
 def health():
     return {"status":"ok","mode":"STRICT_ANALYSIS_ONLY","execution":False,
             "telegram_webhook":telegram_registration_status,
-            "telegram_command_menu":telegram_menu_status}
+            "telegram_command_menu":telegram_menu_status,
+            "posthog_telemetry":getattr(app.state,"posthog_status","not_started")}
 
 
 @app.get("/health/db")
@@ -151,11 +154,19 @@ def health_db():
 
 
 @app.get("/cron/scan")
-def cron_scan(authorization:str|None=Header(default=None)):
+async def cron_scan(authorization:str|None=Header(default=None)):
     secret=settings.cron_secret
     if not secret or authorization!=f"Bearer {secret}":
         raise HTTPException(401,"Unauthorized cron request")
-    report=_scan_report(settings.scan_top_n)
+    report=await asyncio.to_thread(_scan_report,settings.scan_top_n)
+    capture_event(app,"rnasaks_scan_completed",{
+        "symbols_requested":report["symbols_requested"],
+        "symbols_scanned":report["symbols_scanned"],
+        "symbols_failed":report["symbols_failed"],
+        "candidate_count":report["candidate_count"],
+        "duration_seconds":report["duration_seconds"],
+        "mode":"STRICT_ANALYSIS_ONLY",
+    })
     try:
         report["telegram_notified"]=_notify_scan(report)
     except Exception:
@@ -174,6 +185,7 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
     if str(chat.get("id"))!=str(settings.telegram_target_chat_id):
         raise HTTPException(403,"Unauthorized Telegram chat")
     cmd=incoming.split()[0].split("@")[0].lower() if incoming else ""
+    capture_event(app,"rnasaks_telegram_command",{"command":cmd.lstrip("/")})
     con=connect()
     try:
         if cmd in {"/start","/help"}:
