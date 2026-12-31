@@ -93,3 +93,23 @@ def test_binance_requests_rotate_across_official_hosts(monkeypatch):
 
     hosts = [url.split("/")[2] for url in calls]
     assert hosts == [base.split("/")[2] for base in market.BINANCE]
+
+
+def test_fetch_reports_both_provider_failures(monkeypatch):
+    market._CACHE.clear()
+
+    def fail_binance(*args, **kwargs):
+        raise RuntimeError("all Binance mirrors unavailable")
+
+    def fail_okx(*args, **kwargs):
+        raise RuntimeError("www.okx.com cooldown active; retry in 45s")
+
+    monkeypatch.setattr(market, "_binance", fail_binance)
+    monkeypatch.setattr(market, "_okx", fail_okx)
+
+    with pytest.raises(RuntimeError) as exc:
+        market.fetch_ohlcv_with_provider("BTCUSDT", "1h", 205, True)
+
+    message = str(exc.value)
+    assert "Binance=RuntimeError: all Binance mirrors unavailable" in message
+    assert "OKX=RuntimeError: www.okx.com cooldown active" in message
