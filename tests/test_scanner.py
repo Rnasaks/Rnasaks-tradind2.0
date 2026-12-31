@@ -193,3 +193,35 @@ def test_scanner_uses_eight_workers_for_parallel_symbol_batches():
     import app.scanner as scanner
 
     assert scanner.MAX_SCAN_WORKERS == 8
+
+
+def test_scan_universe_reports_provider_coverage(monkeypatch):
+    import app.scanner as scanner
+
+    monkeypatch.setattr(scanner, "top_usdt_symbols", lambda limit: ["AAAUSDT", "BBBUSDT"])
+
+    def fake_analyze(symbol, context=None):
+        provider = "BINANCE" if symbol == "AAAUSDT" else "MIXED_OR_OKX"
+        return {
+            "symbol": symbol,
+            "confluence_score": 70,
+            "rvol_15m": 1.1,
+            "data_provider": provider,
+            "providers": {
+                "1d": "BINANCE",
+                "4h": "OKX" if symbol == "BBBUSDT" else "BINANCE",
+                "1h": "BINANCE",
+                "15m": "OKX" if symbol == "BBBUSDT" else "BINANCE",
+            },
+        }
+
+    monkeypatch.setattr(scanner, "analyze_symbol", fake_analyze)
+    report = scanner.scan_universe(2, include_report=True)
+
+    assert report["provider_summary"]["symbol_sources"] == {
+        "BINANCE": 1, "MIXED_OR_OKX": 1
+    }
+    assert report["provider_summary"]["timeframe_sources"]["4h"] == {
+        "BINANCE": 1, "OKX": 1
+    }
+    assert report["provider_summary"]["symbols_with_provider_metadata"] == 2
