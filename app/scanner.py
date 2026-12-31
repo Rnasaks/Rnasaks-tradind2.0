@@ -251,8 +251,26 @@ def scan_universe(limit=50, include_report=False):
             log.warning("scan failed %s: %s", symbol, reason)
 
     results.sort(key=lambda r: (r["confluence_score"], r["rvol_15m"]), reverse=True)
+    symbol_sources = Counter()
+    timeframe_sources = {tf: Counter() for tf in FRAMES}
+    for row in results[:limit]:
+        symbol_sources[row.get("data_provider", "UNKNOWN")] += 1
+        providers = row.get("providers") or {}
+        for tf in FRAMES:
+            timeframe_sources[tf][providers.get(tf, "UNKNOWN")] += 1
+
+    provider_summary = {
+        "symbol_sources": dict(sorted(symbol_sources.items())),
+        "timeframe_sources": {
+            tf: dict(sorted(counts.items())) for tf, counts in timeframe_sources.items()
+        },
+        "symbols_with_provider_metadata": sum(
+            1 for row in results[:limit] if isinstance(row.get("providers"), dict)
+        ),
+    }
     report = {
         "results": results[:limit],
+        "provider_summary": provider_summary,
         "requested_symbols": limit,
         "candidate_pool_size": len(symbols),
         "attempted_symbols": attempted,
