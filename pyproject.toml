@@ -12,7 +12,8 @@ dependencies = [
   "numpy==2.2.1",
   "mplfinance==0.12.10b0",
   "matplotlib==3.10.0",
-  "httpx==0.28.1"
+  "httpx==0.28.1",
+  "posthog[async]"
 ]
 
 [tool.vercel]
