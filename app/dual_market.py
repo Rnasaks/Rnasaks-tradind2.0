@@ -22,6 +22,11 @@ _COOLDOWN={}
 _PROVIDER_COOLDOWN={}
 _BINANCE_CURSOR=0
 _BINANCE_CURSOR_LOCK=threading.Lock()
+# All Binance mirrors share the same outbound IP on many hosted platforms.
+# Pace requests provider-wide, not independently per hostname.
+_BINANCE_REQUEST_LOCK=threading.Lock()
+_BINANCE_LAST_REQUEST=0.0
+_BINANCE_GLOBAL_GAP_SECONDS=0.25
 _CACHE={}
 _SYMBOLS=None
 
@@ -80,23 +85,35 @@ def _get(url,params=None):
 
 
 def _binance(path,params=None):
-    """Distribute requests across mirrors, but circuit-break a shared IP ban."""
-    global _BINANCE_CURSOR
-    with _LOCK:
-        until=_PROVIDER_COOLDOWN.get("BINANCE",0.0)
-    if until>time.monotonic():
-        remaining=max(1,int(until-time.monotonic()))
-        raise RuntimeError(f"Binance provider circuit open; retry in {remaining}s")
-    with _BINANCE_CURSOR_LOCK:
-        start=_BINANCE_CURSOR
-        _BINANCE_CURSOR=(_BINANCE_CURSOR+1)%len(BINANCE)
-    hosts=BINANCE[start:]+BINANCE[:start]
-    errors=[]
-    for base in hosts:
-        try: return _get(base+"/"+path,params)
-        except Exception as e: errors.append(f"{base.split('/')[2]}:{type(e).__name__}:{str(e)[:90]}")
-    raise RuntimeError("Binance unavailable ("+", ".join(errors)+")")
-
+    """Use a provider-wide circuit breaker and pace all mirrors as one IP."""
+    global _BINANCE_CURSOR, _BINANCE_LAST_REQUEST
+    with _BINANCE_REQUEST_LOCK:
+        with _LOCK:
+            until=_PROVIDER_COOLDOWN.get("BINANCE",0.0)
+        if until>time.monotonic():
+            remaining=max(1,int(until-time.monotonic()))
+            raise RuntimeError(f"Binance provider circuit open; retry in {remaining}s")
+        with _BINANCE_CURSOR_LOCK:
+            start=_BINANCE_CURSOR
+            _BINANCE_CURSOR=(_BINANCE_CURSOR+1)%len(BINANCE)
+        hosts=BINANCE[start:]+BINANCE[:start]
+        errors=[]
+        for base in hosts:
+            wait=_BINANCE_GLOBAL_GAP_SECONDS-(time.monotonic()-_BINANCE_LAST_REQUEST)
+            if wait>0:
+                time.sleep(wait)
+            _BINANCE_LAST_REQUEST=time.monotonic()
+            try:
+                return _get(base+"/"+path,params)
+            except Exception as e:
+                errors.append(f"{base.split('/')[2]}:{type(e).__name__}:{str(e)[:90]}")
+                # A 418/429 on one Binance hostname is an IP/provider ban,
+                # not a host-local failure. Never retry the other mirrors.
+                with _LOCK:
+                    provider_until=_PROVIDER_COOLDOWN.get("BINANCE",0.0)
+                if provider_until>time.monotonic():
+                    break
+        raise RuntimeError("Binance unavailable ("+", ".join(errors)+")")
 
 def _okx(path,params=None):
     data=_get(OKX+"/"+path,params)
