@@ -1,4 +1,4 @@
-""""Public Spot data: Binance primary, OKX fallback for scans only.
+"""Public Spot data: Binance primary, OKX fallback for scans only.
 TradingView Binance webhook verification deliberately remains Binance-only.
 """
 import threading, time
