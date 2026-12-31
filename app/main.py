@@ -176,9 +176,13 @@ async def _send_scan_result(chat_id):
             f"{name}={count}" for name,count in report.get("provider_summary", {}).get("symbol_sources", {}).items()
         ) or "unavailable"
         context = report.get("market_context", {})
+        dominance_provider = context.get("dominance_provider") or "no provider"
+        dominance_attribution = " (Powered by CoinPaprika)" if dominance_provider == "COINPAPRIKA_GLOBAL" else ""
+        usdt_dominance_status = context.get("usdt_dominance_status", "UNKNOWN")
         context_summary = (
-            f"Dominance {context.get('dominance_context_status', 'UNKNOWN')} "
-            f"({context.get('dominance_provider') or 'no provider'}); "
+            f"BTC Dominance {context.get('dominance_context_status', 'UNKNOWN')} "
+            f"({dominance_provider}{dominance_attribution}); "
+            f"USDT Dominance {usdt_dominance_status}; "
             f"Funding/OI {context.get('funding_oi_context_status', 'UNKNOWN')} "
             f"({context.get('funding_oi_provider') or 'no provider'})"
         )
