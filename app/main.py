@@ -219,7 +219,7 @@ async def _send_scan_result(chat_id):
                 f"{item.get('symbol', 'UNKNOWN')} score {item.get('score', '?')}/"
                 f"{item.get('score_max_available', 100)} | {reasons} | {component_text}"
             )
-        rejection_detail_text = "\\n".join(rejection_lines) or "none"
+        rejection_detail_text = "\n".join(rejection_lines) or "none"
         answer = (
             "RNASAKS ADVANCED SCANNER\n"
             f"Data-complete pairs: {report['symbols_scanned']}/{report['symbols_requested']}\n"
@@ -230,7 +230,7 @@ async def _send_scan_result(chat_id):
             f"Top rejection reasons: {reason_summary}\n"
             f"Execution pattern conditions: {pattern_summary}\n"
             f"Provider by timeframe: {timeframe_summary}\n"
-            f"Top rejected pairs (score | reasons | component points):\\n{rejection_detail_text}\n"
+            f"Top rejected pairs (score | reasons | component points):\n{rejection_detail_text}\n"
             f"Data providers: {provider_mix}\n"
             f"Market context: {context_summary}\n"
             f"Context warnings: {context_warnings}\n"
@@ -248,6 +248,10 @@ async def _send_scan_result(chat_id):
             f"Technical detail: {type(exc).__name__}: {detail}\n"
             "Please wait and retry /scan. No orders were placed."
         )
+    # Telegram sendMessage text is limited to 4096 characters. Keep a safety
+    # margin so verbose provider errors cannot make the entire scan report fail.
+    if len(answer) > 3900:
+        answer = answer[:3860].rsplit("\n", 1)[0] + "\n[Report truncated to fit Telegram message limit.]"
     async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
         response = await client.post(
             f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",
