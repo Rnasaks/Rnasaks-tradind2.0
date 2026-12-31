@@ -234,8 +234,8 @@ def fetch_ohlcv_with_provider(symbol="BTCUSDT",timeframe="1h",limit=300,closed_o
             # to diagnose from scan reports and Render logs.
             raise RuntimeError(
                 "All market-data providers failed; "
-                f"Binance={type(primary_error).__name__}: {str(primary_error)[:220]}; "
-                f"OKX={type(fallback_error).__name__}: {str(fallback_error)[:220]}"
+                f"Binance={type(primary_error).__name__}: {str(primary_error)[:480]}; "
+                f"OKX={type(fallback_error).__name__}: {str(fallback_error)[:480]}"
             ) from fallback_error
     if closed_only and provider=="BINANCE":
         now=int(time.time()*1000); dur=TF_SECONDS[timeframe]*1000

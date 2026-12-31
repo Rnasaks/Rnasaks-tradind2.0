@@ -236,3 +236,17 @@ def test_okx_history_does_not_append_non_older_page_rows(monkeypatch):
     assert "history_last_page_older=0" in message
     assert "history_added_closed=0" in message
     assert "history_stop_reason=page_has_no_older_timestamps" in message
+
+
+def test_provider_failure_message_preserves_okx_error_detail(monkeypatch):
+    import app.dual_market as market
+
+    monkeypatch.setattr(market, "_binance", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("Binance circuit open")))
+    monkeypatch.setattr(market, "_okx", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("www.okx.com HTTP 429; cooldown 900s; detail=rate limit exceeded")))
+
+    with pytest.raises(RuntimeError) as exc:
+        market.fetch_ohlcv_with_provider("AAAUSDT", "1h", 260, True)
+
+    assert "Binance circuit open" in str(exc.value)
+    assert "www.okx.com HTTP 429" in str(exc.value)
+    assert "rate limit exceeded" in str(exc.value)
