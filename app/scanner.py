@@ -74,6 +74,40 @@ def _execution_patterns(frame, metrics):
     }
 
 
+
+def _execution_pattern_diagnostics(frame, metrics, patterns):
+    """Expose the exact closed-candle conditions behind each 15m pattern."""
+    last = frame.iloc[-1]
+    close = float(last["Close"])
+    open_ = float(last["Open"])
+    low = float(last["Low"])
+    prior_high = float(metrics["prior_high"])
+    prior_low = float(metrics["prior_low"])
+    bullish_close = close > open_
+    above_prior_high = close > prior_high
+    swept_prior_low = low < prior_low
+    reclaimed_prior_low = close > prior_low
+    retested_prior_high = low <= prior_high
+    breakout_rvol_ok = float(metrics["rvol"]) >= 1.5
+    retest_rvol_ok = float(metrics["rvol"]) >= 1.0
+    expansion_ok = bool(metrics["expansion"])
+    return {
+        "candle": {"open": open_, "high": float(last["High"]), "low": low, "close": close},
+        "reference": {"prior_20_high": prior_high, "prior_20_low": prior_low},
+        "metrics": {"rvol_20": round(float(metrics["rvol"]), 4), "atr_expansion": expansion_ok},
+        "conditions": {
+            "bullish_close": bullish_close,
+            "close_above_prior_20_high": above_prior_high,
+            "low_swept_prior_20_low": swept_prior_low,
+            "close_reclaimed_prior_20_low": reclaimed_prior_low,
+            "low_retested_prior_20_high": retested_prior_high,
+            "breakout_rvol_at_least_1_5": breakout_rvol_ok,
+            "retest_rvol_at_least_1_0": retest_rvol_ok,
+            "atr_expansion": expansion_ok,
+        },
+        "patterns": dict(patterns),
+    }
+
 def analyze_symbol(symbol, context=None):
     # Fetch independent timeframes concurrently. The provider client serializes
     # requests per host and applies stricter pacing/cooldowns to OKX.
@@ -93,6 +127,7 @@ def analyze_symbol(symbol, context=None):
     htf_strict = htf
     # Execution patterns use the same 15m prior-20-bar levels as Pine.
     patterns = _execution_patterns(frames["15m"], m15)
+    pattern_diagnostics = _execution_pattern_diagnostics(frames["15m"], m15, patterns)
     sweep_reclaim = patterns["sweep_reclaim"]
     breakout = patterns["breakout"]
     retest = patterns["retest"]
@@ -166,6 +201,7 @@ def analyze_symbol(symbol, context=None):
         "trend_1d": d1["trend_up"], "trend_4h": h4["trend_up"], "trend_1h": h1["trend_up"],
         "rvol_15m": round(m15["rvol"], 2), "atr_pct_15m": round(atr_pct*100, 3),
         "range_breakout": bool(breakout), "sweep_reclaim": bool(sweep_reclaim),
+        "execution_pattern_diagnostics": pattern_diagnostics,
         "retest_proxy": bool(retest), "volatility_ok": bool(volatility_ok),
         "confluence_score": int(score), "score_max_available": 100,
         "score_components": components, "score_component_points": score_points,
