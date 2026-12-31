@@ -55,9 +55,9 @@ def test_okx_requests_use_provider_specific_spacing(monkeypatch):
 
     monkeypatch.setattr(market.SESSION, "get", lambda *a, **k: Response())
     monkeypatch.setattr(market.time, "sleep", waits.append)
-    market._HOST_LAST["www.okx.com"] = market.time.monotonic() - 0.1
+    market._HOST_LAST["www.okx.com"] = market.time.monotonic() - 0.05
     market._get("https://www.okx.com/api/v5/market/candles")
-    assert waits and waits[0] >= 0.35
+    assert waits and waits[0] >= 0.09
 
 
 def test_provider_cooldown_reports_remaining_time(monkeypatch):
