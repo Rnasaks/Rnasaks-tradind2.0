@@ -174,3 +174,20 @@ def test_binance_provider_requests_share_global_pacing(monkeypatch):
     market._BINANCE_LAST_REQUEST = market.time.monotonic()
     market._binance("time")
     assert len(calls) == 1
+
+
+def test_okx_history_candles_backfills_short_recent_window(monkeypatch):
+    market._CACHE.clear()
+    monkeypatch.setattr(market, "_binance", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Binance blocked")))
+    calls = []
+    now = int(market.time.time() * 1000)
+    def fake_okx(path, params=None):
+        calls.append((path, params))
+        count = 168 if path == "market/candles" else 100
+        start = now - (count + (0 if path == "market/candles" else 168)) * 3600000
+        return [[str(start + i*3600000), "1", "2", "0.5", "1.5", "100", "100", "100", "1"] for i in range(count)]
+    monkeypatch.setattr(market, "_okx", fake_okx)
+    frame, provider = market.fetch_ohlcv_with_provider("ETHUSDT", "1h", 260, False)
+    assert provider == "OKX"
+    assert len(frame) >= 205
+    assert any(path == "market/history-candles" for path, _ in calls)
