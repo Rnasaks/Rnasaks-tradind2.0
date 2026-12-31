@@ -199,6 +199,27 @@ async def _send_scan_result(chat_id):
             str(context.get(key)) for key in ("dominance_warning", "funding_oi_warning")
             if context.get(key)
         ) or "none"
+        pattern_counts = report.get("execution_pattern_condition_counts", {})
+        pattern_lines = [
+            f"{name}: pass {counts.get('passed', 0)} / fail {counts.get('failed', 0)}"
+            for name, counts in pattern_counts.items()
+        ]
+        pattern_summary = "; ".join(pattern_lines[:8]) or "unavailable"
+        timeframe_sources = report.get("provider_summary", {}).get("timeframe_sources", {})
+        timeframe_summary = "; ".join(
+            f"{timeframe} " + ",".join(f"{provider}:{count}" for provider, count in sources.items())
+            for timeframe, sources in timeframe_sources.items()
+        ) or "unavailable"
+        rejection_lines = []
+        for item in report.get("rejection_details", [])[:5]:
+            reasons = ",".join(item.get("reasons", [])[:3]) or "no rejection reason"
+            components = item.get("score_components", {})
+            component_text = ",".join(f"{key}:{value}" for key, value in list(components.items())[:5]) or "score breakdown unavailable"
+            rejection_lines.append(
+                f"{item.get('symbol', 'UNKNOWN')} score {item.get('score', '?')}/"
+                f"{item.get('score_max_available', 100)} | {reasons} | {component_text}"
+            )
+        rejection_detail_text = "\\n".join(rejection_lines) or "none"
         answer = (
             "RNASAKS ADVANCED SCANNER\n"
             f"Data-complete pairs: {report['symbols_scanned']}/{report['symbols_requested']}\n"
@@ -207,6 +228,9 @@ async def _send_scan_result(chat_id):
             f"Qualified diagnostics: {len(candidates)}\n"
             f"Filter rejects (overlapping): HTF {rejects['htf_bias']}, strict slope {rejects['htf_strict_slope']}, 1H trend {rejects['execution_trend_1h']}, pattern {rejects['execution_pattern']}, volatility {rejects['volatility']}, score {rejects['confluence_score']}, R:R {rejects['risk_reward']}, context {rejects['context_unverified']}\n"
             f"Top rejection reasons: {reason_summary}\n"
+            f"Execution pattern conditions: {pattern_summary}\n"
+            f"Provider by timeframe: {timeframe_summary}\n"
+            f"Top rejected pairs (score | reasons | component points):\\n{rejection_detail_text}\n"
             f"Data providers: {provider_mix}\n"
             f"Market context: {context_summary}\n"
             f"Context warnings: {context_warnings}\n"
