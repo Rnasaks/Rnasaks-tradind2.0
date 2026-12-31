@@ -79,3 +79,17 @@ def test_rate_limit_honors_retry_after(monkeypatch):
         market._get("https://www.okx.com/api/v5/market/candles")
     assert market._COOLDOWN["www.okx.com"] - market.time.monotonic() > 40
     market._COOLDOWN.pop("www.okx.com", None)
+
+
+def test_binance_requests_rotate_across_official_hosts(monkeypatch):
+    import app.dual_market as market
+
+    calls = []
+    monkeypatch.setattr(market, "_get", lambda url, params=None: calls.append(url) or {})
+    monkeypatch.setattr(market, "_BINANCE_CURSOR", 0)
+
+    for _ in range(4):
+        market._binance("time")
+
+    hosts = [url.split("/")[2] for url in calls]
+    assert hosts == [base.split("/")[2] for base in market.BINANCE]

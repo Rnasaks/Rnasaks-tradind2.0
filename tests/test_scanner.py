@@ -63,7 +63,7 @@ def test_scan_universe_backfills_failed_pairs_to_requested_success_count(monkeyp
         lambda limit: ["AAAUSDT", "BBBUSDT", "CCCUSDT", "DDDUSDT"],
     )
 
-    def fake_analyze(symbol):
+    def fake_analyze(symbol, context=None):
         if symbol == "AAAUSDT":
             raise ValueError("insufficient_closed_candles:120")
         return {
