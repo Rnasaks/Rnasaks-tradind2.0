@@ -129,7 +129,7 @@ def analyze_symbol(symbol, context=None):
                 # Preserve the exact timeframe so a missing-history failure is
                 # distinguishable from an exchange-wide provider outage.
                 raise RuntimeError(
-                    f"TIMEFRAME_DATA_FAILURE[{tf}]: {type(exc).__name__}: {str(exc)[:260]}"
+                    f"TIMEFRAME_DATA_FAILURE[{tf}]: {type(exc).__name__}: {str(exc)[:500]}"
                 ) from exc
     frames = {tf: item[0] for tf, item in fetched.items()}
     providers = {tf: item[1] for tf, item in fetched.items()}
@@ -283,7 +283,7 @@ def scan_universe(limit=50, include_report=False):
                     if len(results) < limit:
                         results.append(row)
                 except Exception as exc:
-                    reason = str(exc).splitlines()[0][:160] or type(exc).__name__
+                    reason = str(exc).splitlines()[0][:320] or type(exc).__name__
                     failures[f"{type(exc).__name__}: {reason}"] += 1
                     failure_details.append({"symbol": symbol, "error_type": type(exc).__name__, "reason": reason})
                     if reason.startswith("TIMEFRAME_DATA_FAILURE["):
