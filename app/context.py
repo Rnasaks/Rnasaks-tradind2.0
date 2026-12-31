@@ -9,6 +9,7 @@ import requests
 from app.dual_market import _okx
 
 COINGECKO_GLOBAL = "https://api.coingecko.com/api/v3/global"
+COINPAPRIKA_GLOBAL = "https://api.coinpaprika.com/v1/global"
 BINANCE_FAPI = "https://fapi.binance.com"
 TIMEOUT = (4, 10)
 _LOCK = threading.Lock()
@@ -35,24 +36,59 @@ def _get_json(url, params=None):
     return response.json()
 
 
+def _coinpaprika_dominance():
+    """BTC-only fallback; do not infer USDT dominance from a different universe."""
+    data = _get_json(COINPAPRIKA_GLOBAL)
+    btc = float(data["bitcoin_dominance_percentage"])
+    total = float(data["market_cap_usd"])
+    updated = int(data["last_updated"])
+    now = int(time.time())
+    age = now - updated
+    if not (0 < btc < 100 and total > 0):
+        raise ValueError("invalid CoinPaprika dominance metrics")
+    if age < -300 or age > 900:
+        raise ValueError("stale CoinPaprika global metrics")
+    return {
+        "dominance_context_status": "VERIFIED",
+        "dominance_provider": "COINPAPRIKA_GLOBAL",
+        "btc_dominance_pct": round(btc, 4),
+        "usdt_dominance_pct": None,
+        "usdt_dominance_status": "UNVERIFIED",
+        "total_market_cap_usd": total,
+        "dominance_block": False,
+        "dominance_warning": "USDT_DOMINANCE_UNAVAILABLE_FROM_FALLBACK",
+        "dominance_timestamp": updated,
+    }
+
+
 def dominance_context():
-    """CoinGecko global snapshot: BTC and USDT market-cap dominance."""
+    """CoinGecko primary, CoinPaprika BTC-dominance fallback with explicit coverage."""
     def load():
-        data = _get_json(COINGECKO_GLOBAL).get("data", {})
-        pct = data.get("market_cap_percentage", {})
-        btc, usdt = float(pct["btc"]), float(pct["usdt"])
-        if not (0 < btc < 100 and 0 < usdt < 100):
-            raise ValueError("invalid dominance percentage")
-        return {
-            "dominance_context_status": "VERIFIED",
-            "dominance_provider": "COINGECKO_GLOBAL",
-            "btc_dominance_pct": round(btc, 4),
-            "usdt_dominance_pct": round(usdt, 4),
-            "total_market_cap_usd": float(data.get("total_market_cap", {}).get("usd") or 0),
-            "dominance_block": False,
-            "dominance_warning": None,
-            "dominance_timestamp": int(time.time()),
-        }
+        try:
+            data = _get_json(COINGECKO_GLOBAL).get("data", {})
+            pct = data.get("market_cap_percentage", {})
+            btc, usdt = float(pct["btc"]), float(pct["usdt"])
+            if not (0 < btc < 100 and 0 < usdt < 100):
+                raise ValueError("invalid dominance percentage")
+            return {
+                "dominance_context_status": "VERIFIED",
+                "dominance_provider": "COINGECKO_GLOBAL",
+                "btc_dominance_pct": round(btc, 4),
+                "usdt_dominance_pct": round(usdt, 4),
+                "usdt_dominance_status": "VERIFIED",
+                "total_market_cap_usd": float(data.get("total_market_cap", {}).get("usd") or 0),
+                "dominance_block": False,
+                "dominance_warning": None,
+                "dominance_timestamp": int(time.time()),
+            }
+        except Exception as primary_error:
+            try:
+                return _coinpaprika_dominance()
+            except Exception as fallback_error:
+                raise RuntimeError(
+                    "CoinGecko=" + type(primary_error).__name__
+                    + "; CoinPaprika=" + type(fallback_error).__name__
+                ) from fallback_error
 
     try:
         return _cached("dominance_global", 300, load)
@@ -60,9 +96,10 @@ def dominance_context():
         return {
             "dominance_context_status": "UNVERIFIED",
             "dominance_provider": None, "btc_dominance_pct": None,
-            "usdt_dominance_pct": None, "total_market_cap_usd": None,
+            "usdt_dominance_pct": None, "usdt_dominance_status": "UNVERIFIED",
+            "total_market_cap_usd": None,
             "dominance_block": False,
-            "dominance_warning": "UNAVAILABLE:" + type(exc).__name__,
+            "dominance_warning": "UNAVAILABLE:" + str(exc)[:160],
             "dominance_timestamp": int(time.time()),
         }
 
@@ -105,8 +142,6 @@ def _okx_btc_funding_oi():
     if current_oi <= 0:
         raise ValueError("invalid current OKX open interest")
 
-    # A current OI snapshot is useful context, but it is not an OI trend.
-    # Keep the partial funding data visible while failing closed on verification.
     try:
         history = _okx("rubik/stat/contracts/open-interest-history", {
             "instId": inst_id, "period": "1H", "limit": "2",
