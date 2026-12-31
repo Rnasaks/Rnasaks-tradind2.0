@@ -63,7 +63,7 @@ def test_okx_requests_use_provider_specific_spacing(monkeypatch):
 def test_provider_cooldown_reports_remaining_time(monkeypatch):
     host = "www.okx.com"
     market._COOLDOWN[host] = market.time.monotonic() + 40
-    with pytest.raises(RuntimeError, match=r"www.okx.com cooldown active; retry in \\d+s"):
+    with pytest.raises(RuntimeError, match=r"www.okx.com cooldown active; retry in \d+s"):
         market._get("https://www.okx.com/api/v5/market/candles")
     market._COOLDOWN.pop(host, None)
 
