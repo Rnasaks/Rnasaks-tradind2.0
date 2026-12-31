@@ -53,6 +53,7 @@ def test_scan_universe_reports_successes_failures_and_duration(monkeypatch):
     assert report["results"][0]["symbol"] == "BBBUSDT"
     assert report["duration_seconds"] >= 0
     assert sum(report["failure_reasons"].values()) == 1
+    assert report["failure_details"] == [{"symbol": "AAAUSDT", "error_type": "RuntimeError", "reason": "provider temporarily unavailable"}]
 
 
 def test_scan_universe_backfills_failed_pairs_to_requested_success_count(monkeypatch):
