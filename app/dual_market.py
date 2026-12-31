@@ -143,8 +143,34 @@ def fetch_ohlcv_with_provider(symbol="BTCUSDT",timeframe="1h",limit=300,closed_o
         rows=_binance("klines",{"symbol":symbol,"interval":timeframe,"limit":limit}); provider="BINANCE"
     except Exception as primary_error:
         try:
-            rows=_okx("market/candles",{"instId":symbol[:-4]+"-USDT","bar":OKX_BAR[timeframe],"limit":str(limit)})
+            inst_id=symbol[:-4]+"-USDT"
+            rows=_okx("market/candles",{"instId":inst_id,"bar":OKX_BAR[timeframe],"limit":str(limit)})
             provider="OKX"
+            if closed_only:
+                now=int(time.time()*1000); dur=TF_SECONDS[timeframe]*1000
+                rows=[r for r in rows if int(r[0])+dur<=now and (len(r)<9 or str(r[8])=="1")]
+            # The latest-candles endpoint can return fewer rows for older or
+            # newly migrated instruments. Backfill older closed bars through
+            # OKX's history-candles cursor before deciding data is insufficient.
+            if len(rows)<205:
+                history_rows=list(rows)
+                seen={int(r[0]) for r in history_rows}
+                for _ in range(4):
+                    if len(history_rows)>=limit or not history_rows:
+                        break
+                    cursor=min(seen)
+                    page=_okx("market/history-candles",{
+                        "instId":inst_id,"bar":OKX_BAR[timeframe],
+                        "after":str(cursor),"limit":"100",
+                    })
+                    added=[r for r in page if int(r[0]) not in seen]
+                    if not added:
+                        break
+                    for row in added:
+                        seen.add(int(row[0]))
+                        if not closed_only or (int(row[0])+TF_SECONDS[timeframe]*1000<=now and (len(row)<9 or str(row[8])=="1")):
+                            history_rows.append(row)
+                rows=history_rows
         except Exception as fallback_error:
             # Preserve both provider failures. Previously the OKX cooldown error
             # hid the original Binance mirror failures, making incidents hard
@@ -154,9 +180,9 @@ def fetch_ohlcv_with_provider(symbol="BTCUSDT",timeframe="1h",limit=300,closed_o
                 f"Binance={type(primary_error).__name__}: {str(primary_error)[:220]}; "
                 f"OKX={type(fallback_error).__name__}: {str(fallback_error)[:220]}"
             ) from fallback_error
-    if closed_only:
+    if closed_only and provider=="BINANCE":
         now=int(time.time()*1000); dur=TF_SECONDS[timeframe]*1000
-        rows=[r for r in rows if int(r[0])+dur<=now and (provider!="OKX" or len(r)<9 or str(r[8])=="1")]
+        rows=[r for r in rows if int(r[0])+dur<=now]
     if len(rows)<205: raise ValueError(f"Insufficient closed candles from {provider}: {len(rows)}")
     frame=_frame(rows); _CACHE[key]=(time.monotonic(),frame.copy(),provider)
     if len(_CACHE)>500:
