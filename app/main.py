@@ -18,6 +18,7 @@ telegram_menu_status="not_configured"
 # request after completion starts a fresh scan; callers share the same result.
 _scan_task: asyncio.Task | None = None
 _scan_task_lock = asyncio.Lock()
+_processed_telegram_updates: set[int] = set()
 
 
 async def _get_shared_scan_report():
@@ -154,6 +155,56 @@ def _scan_report(limit=None):
     }
 
 
+ 
+async def _send_scan_result(chat_id):
+    import httpx
+    try:
+        report = await asyncio.wait_for(_get_shared_scan_report(), timeout=150)
+        candidates = report["candidates"]
+        lines = [f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
+                 for r in candidates[:10]]
+        rejects = report["rejection_counts"]
+        reason_summary = ", ".join(
+            f"{reason}={count}" for reason,count in list(report.get("rejection_reason_counts", {}).items())[:5]
+        ) or "none"
+        failure_text = ", ".join(
+            f"{reason} ({count})"
+            for reason,count in sorted(report["failure_reasons"].items(), key=lambda item: item[1], reverse=True)[:3]
+        ) or "none"
+        provider_mix = ", ".join(
+            f"{name}={count}" for name,count in report.get("provider_summary", {}).get("symbol_sources", {}).items()
+        ) or "unavailable"
+        answer = (
+            "RNASAKS ADVANCED SCANNER\n"
+            f"Data-complete pairs: {report['symbols_scanned']}/{report['symbols_requested']}\n"
+            f"Pairs attempted: {report['symbols_attempted']} | Failed: {report['symbols_failed']}\n"
+            f"Scan duration: {report['duration_seconds']:.1f}s\n"
+            f"Qualified diagnostics: {len(candidates)}\n"
+            f"Filter rejects (overlapping): HTF {rejects['htf_bias']}, strict slope {rejects['htf_strict_slope']}, 1H trend {rejects['execution_trend_1h']}, pattern {rejects['execution_pattern']}, volatility {rejects['volatility']}, score {rejects['confluence_score']}, R:R {rejects['risk_reward']}, context {rejects['context_unverified']}\n"
+            f"Top rejection reasons: {reason_summary}\n"
+            f"Data providers: {provider_mix}\n"
+            f"Data errors: {failure_text}\n"
+            + ("\n".join(lines) if lines else "No candidates passed filters.")
+            + "\nDiagnostics only; no buy/sell signal or order."
+        )
+    except Exception as exc:
+        import logging
+        logging.exception("Telegram background /scan failed")
+        detail = str(exc).splitlines()[0][:180]
+        answer = (
+            "SCAN TEMPORARILY UNAVAILABLE\n"
+            "Market data provider returned an error. No scan results were generated.\n"
+            f"Technical detail: {type(exc).__name__}: {detail}\n"
+            "Please wait and retry /scan. No orders were placed."
+        )
+    async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
+        response = await client.post(
+            f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage",
+            json={"chat_id": chat_id, "text": answer},
+        )
+        response.raise_for_status()
+
+
 def _notify_scan(report):
     if not settings.telegram_bot_token or not settings.telegram_target_chat_id:
         return False
@@ -225,6 +276,14 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
     if not settings.telegram_webhook_secret or x_telegram_bot_api_secret_token!=settings.telegram_webhook_secret:
         raise HTTPException(401,"Invalid Telegram webhook secret")
     update=await request.json()
+    update_id=update.get("update_id")
+    if isinstance(update_id, int):
+        if update_id in _processed_telegram_updates:
+            return {"ok": True, "duplicate": True}
+        _processed_telegram_updates.add(update_id)
+        if len(_processed_telegram_updates) > 2048:
+            _processed_telegram_updates.clear()
+            _processed_telegram_updates.add(update_id)
     message=update.get("message") or update.get("edited_message") or {}
     chat=message.get("chat",{})
     incoming=(message.get("text") or "").strip()
@@ -267,40 +326,8 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
                     "Paper results only; not independently validated.")
         elif cmd=="/scan":
             con.close()
-            try:
-                report=await asyncio.wait_for(
-                    _get_shared_scan_report(),
-                    timeout=150,
-                )
-                candidates=report["candidates"]
-                lines=[f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
-                       for r in candidates[:10]]
-                rejects=report["rejection_counts"]
-                reason_summary=", ".join(f"{reason}={count}" for reason,count in list(report.get("rejection_reason_counts", {}).items())[:5]) or "none"
-                failure_text=", ".join(
-                    f"{reason} ({count})"
-                    for reason,count in sorted(report["failure_reasons"].items(), key=lambda item: item[1], reverse=True)[:3]
-                ) or "none"
-                provider_mix=", ".join(f"{name}={count}" for name,count in report.get("provider_summary", {}).get("symbol_sources", {}).items()) or "unavailable"
-                answer=(f"RNASAKS ADVANCED SCANNER\n"
-                        f"Data-complete pairs: {report['symbols_scanned']}/{report['symbols_requested']}\n"
-                        f"Pairs attempted: {report['symbols_attempted']} | Failed: {report['symbols_failed']}\n"
-                        f"Scan duration: {report['duration_seconds']:.1f}s\n"
-                        f"Qualified diagnostics: {len(candidates)}\n"
-                        f"Filter rejects (overlapping): HTF {rejects['htf_bias']}, strict slope {rejects['htf_strict_slope']}, 1H trend {rejects['execution_trend_1h']}, pattern {rejects['execution_pattern']}, volatility {rejects['volatility']}, score {rejects['confluence_score']}, R:R {rejects['risk_reward']}, context {rejects['context_unverified']}\n"
-                        f"Top rejection reasons: {reason_summary}\n"
-                        f"Data providers: {provider_mix}\n"
-                        f"Data errors: {failure_text}\n"
-                        + ("\n".join(lines) if lines else "No candidates passed filters.")
-                        + "\nDiagnostics only; no buy/sell signal or order.")
-            except Exception as exc:
-                import logging
-                logging.exception("Telegram /scan failed")
-                detail=str(exc).splitlines()[0][:180]
-                answer=("SCAN TEMPORARILY UNAVAILABLE\\n"
-                        "Market data provider returned an error. No scan results were generated.\\n"
-                        f"Technical detail: {type(exc).__name__}: {detail}\\n"
-                        "Please wait and retry /scan. No orders were placed.")
+            asyncio.create_task(_send_scan_result(chat.get("id")))
+            return {"ok": True, "scan": "started"}
         elif cmd in {"/pause","/resume"}:
             value="true" if cmd=="/pause" else "false"
             if os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or os.getenv("NEON_DATABASE_URL"):
