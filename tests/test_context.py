@@ -86,6 +86,8 @@ def test_okx_funding_oi_verifies_with_comparable_hourly_history(monkeypatch):
     def fake_okx(path, params=None):
         if path == "public/funding-rate":
             return [{"fundingRate": "0.0001"}]
+        if path == "public/open-interest":
+            return [{"oi": "1025"}]
         if path == "rubik/stat/contracts/open-interest-history":
             return [
                 {"ts": "1700000000000", "oiUsd": "1000"},
