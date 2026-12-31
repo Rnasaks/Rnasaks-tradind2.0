@@ -140,3 +140,37 @@ def test_binance_418_sets_provider_wide_cooldown(monkeypatch):
         market._get("https://api.binance.com/api/v3/time")
     assert market._PROVIDER_COOLDOWN["BINANCE"] > market.time.monotonic() + 60
     market._PROVIDER_COOLDOWN.pop("BINANCE", None)
+
+
+
+def test_binance_418_stops_mirror_rotation_immediately(monkeypatch):
+    class Banned:
+        status_code = 418
+        headers = {"Retry-After": "60"}
+        def json(self):
+            return {"code": -1003, "msg": "IP banned until 1893456000000"}
+        def raise_for_status(self):
+            raise RuntimeError("HTTP 418")
+
+    calls = []
+    monkeypatch.setattr(market.SESSION, "get", lambda url, **kwargs: calls.append(url) or Banned())
+    market._PROVIDER_COOLDOWN.pop("BINANCE", None)
+    market._COOLDOWN.clear()
+    market._BINANCE_LAST_REQUEST = 0.0
+
+    with pytest.raises(RuntimeError, match="Binance unavailable"):
+        market._binance("klines", {"symbol": "BTCUSDT"})
+
+    assert len(calls) == 1
+    assert market._PROVIDER_COOLDOWN["BINANCE"] > market.time.monotonic()
+    market._PROVIDER_COOLDOWN.pop("BINANCE", None)
+
+
+def test_binance_provider_requests_share_global_pacing(monkeypatch):
+    calls = []
+    monkeypatch.setattr(market, "_get", lambda url, params=None: calls.append(url) or {})
+    monkeypatch.setattr(market.time, "sleep", lambda seconds: None)
+    market._PROVIDER_COOLDOWN.pop("BINANCE", None)
+    market._BINANCE_LAST_REQUEST = market.time.monotonic()
+    market._binance("time")
+    assert len(calls) == 1
