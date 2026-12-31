@@ -138,7 +138,8 @@ def root():
 def health():
     return {"status":"ok","mode":"STRICT_ANALYSIS_ONLY","execution":False,
             "telegram_webhook":telegram_registration_status,
-            "telegram_command_menu":telegram_menu_status}
+            "telegram_command_menu":telegram_menu_status,
+            "posthog_telemetry":getattr(app.state,"posthog_status","not_started")}
 
 
 @app.get("/health/db")
