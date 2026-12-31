@@ -242,7 +242,9 @@ def test_execution_pattern_diagnostics_expose_each_closed_candle_condition():
     assert diagnostics["patterns"]["retest"] is True
     assert diagnostics["conditions"]["bullish_close"] is True
     assert diagnostics["conditions"]["close_above_prior_20_high"] is True
-    assert diagnostics["conditions"]["low_retested_prior_20_high"] is True
+    assert diagnostics["conditions"]["low_touched_prior_20_high"] is True
+    assert diagnostics["conditions"]["confirmed_retest_prior_20_high"] is True
+    assert diagnostics["conditions"]["confirmed_sweep_reclaim"] is False
     assert diagnostics["conditions"]["retest_rvol_at_least_1_0"] is True
     assert diagnostics["conditions"]["breakout_rvol_at_least_1_5"] is False
     assert diagnostics["metrics"]["atr_expansion"] is False
