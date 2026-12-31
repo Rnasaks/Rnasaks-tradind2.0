@@ -19,6 +19,7 @@ _HOST_LAST={}
 _HOST_GAP_SECONDS={"www.okx.com":0.5}
 _DEFAULT_HOST_GAP_SECONDS=0.12
 _COOLDOWN={}
+_PROVIDER_COOLDOWN={}
 _BINANCE_CURSOR=0
 _BINANCE_CURSOR_LOCK=threading.Lock()
 _CACHE={}
@@ -49,9 +50,28 @@ def _get(url,params=None):
                 delay=max(30,min(900,retry_after))
             except (TypeError,ValueError):
                 delay=60
+            detail=""
+            if "binance" in host:
+                try:
+                    payload=response.json()
+                    detail=str(payload.get("msg") or payload.get("message") or "")
+                    # Binance 418/-1003 can include an absolute ban-until
+                    # timestamp. Respect it instead of retrying every mirror.
+                    import re
+                    match=re.search(r"banned until (\\d{13})",detail,re.I)
+                    if match:
+                        remaining=(int(match.group(1))-int(time.time()*1000))/1000
+                        if remaining>0:
+                            delay=max(delay,min(86400,remaining))
+                except Exception:
+                    detail=""
             with _LOCK:
-                _COOLDOWN[host]=time.monotonic()+delay
-            raise RuntimeError(f"{host} HTTP {response.status_code}; cooldown {int(delay)}s (Retry-After respected)")
+                until=time.monotonic()+delay
+                _COOLDOWN[host]=until
+                if "binance" in host:
+                    _PROVIDER_COOLDOWN["BINANCE"]=until
+            suffix=f"; detail={detail[:180]}" if detail else ""
+            raise RuntimeError(f"{host} HTTP {response.status_code}; cooldown {int(delay)}s (Retry-After/ban window respected){suffix}")
         if response.status_code>=500:
             with _LOCK:
                 _COOLDOWN[host]=time.monotonic()+15
@@ -60,8 +80,13 @@ def _get(url,params=None):
 
 
 def _binance(path,params=None):
-    """Distribute concurrent public-data requests across official Binance hosts."""
+    """Distribute requests across mirrors, but circuit-break a shared IP ban."""
     global _BINANCE_CURSOR
+    with _LOCK:
+        until=_PROVIDER_COOLDOWN.get("BINANCE",0.0)
+    if until>time.monotonic():
+        remaining=max(1,int(until-time.monotonic()))
+        raise RuntimeError(f"Binance provider circuit open; retry in {remaining}s")
     with _BINANCE_CURSOR_LOCK:
         start=_BINANCE_CURSOR
         _BINANCE_CURSOR=(_BINANCE_CURSOR+1)%len(BINANCE)
