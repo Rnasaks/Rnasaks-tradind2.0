@@ -52,3 +52,32 @@ def test_scan_report_rejects_when_strict_htf_or_volatility_gate_fails(monkeypatc
     assert report["candidates"] == []
     assert report["rejection_counts"]["htf_strict_slope"] == 1
     assert report["rejection_counts"]["volatility"] == 1
+
+
+def test_overlapping_scan_requests_share_one_scan(monkeypatch):
+    import asyncio
+    import time
+    from app import main
+
+    calls = []
+    def fake_scan(limit):
+        calls.append(limit)
+        time.sleep(0.05)
+        return {"status": "completed", "symbols_scanned": 50}
+
+    monkeypatch.setattr(main, "_scan_report", fake_scan)
+    monkeypatch.setattr(main.settings, "scan_top_n", 50)
+    main._scan_task = None
+
+    async def run_requests():
+        return await asyncio.gather(
+            main._get_shared_scan_report(),
+            main._get_shared_scan_report(),
+        )
+
+    try:
+        first, second = asyncio.run(run_requests())
+        assert calls == [50]
+        assert first is second
+    finally:
+        main._scan_task = None
