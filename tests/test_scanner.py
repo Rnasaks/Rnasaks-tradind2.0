@@ -35,7 +35,7 @@ def test_scan_universe_reports_successes_failures_and_duration(monkeypatch):
 
     monkeypatch.setattr(scanner, "top_usdt_symbols", lambda limit: ["AAAUSDT", "BBBUSDT"])
 
-    def fake_analyze(symbol):
+    def fake_analyze(symbol, context=None):
         if symbol == "AAAUSDT":
             raise RuntimeError("provider temporarily unavailable")
         return {
@@ -124,7 +124,7 @@ def test_scan_universe_backfills_to_fifty_data_complete_pairs(monkeypatch):
     symbols = [f"PAIR{i:02d}USDT" for i in range(75)]
     monkeypatch.setattr(scanner, "top_usdt_symbols", lambda limit: symbols[:limit])
 
-    def fake_analyze(symbol):
+    def fake_analyze(symbol, context=None):
         index = int(symbol[4:6])
         if index < 10:
             raise RuntimeError("temporary provider failure")
@@ -150,7 +150,7 @@ def test_scan_universe_reports_incomplete_when_candidate_pool_exhausted(monkeypa
         lambda limit: [f"PAIR{i:02d}USDT" for i in range(55)],
     )
 
-    def fake_analyze(symbol):
+    def fake_analyze(symbol, context=None):
         if int(symbol[4:6]) < 10:
             raise RuntimeError("provider unavailable")
         return {"symbol": symbol, "confluence_score": 55, "rvol_15m": 1.0}
@@ -162,3 +162,34 @@ def test_scan_universe_reports_incomplete_when_candidate_pool_exhausted(monkeypa
     assert result["failed_symbols"] == 10
     assert result["universe_exhausted"] is True
     assert result["unscanned_symbols"] == 0
+
+
+
+def test_scan_universe_fetches_market_context_once(monkeypatch):
+    import app.scanner as scanner
+
+    monkeypatch.setattr(
+        scanner, "top_usdt_symbols",
+        lambda limit: ["AAAUSDT", "BBBUSDT", "CCCUSDT"],
+    )
+    context_calls = []
+    monkeypatch.setattr(
+        scanner, "market_context",
+        lambda: context_calls.append("called") or {"funding_oi_context_status": "VERIFIED"},
+    )
+
+    def fake_analyze(symbol, context=None):
+        assert context == {"funding_oi_context_status": "VERIFIED"}
+        return {"symbol": symbol, "confluence_score": 50, "rvol_15m": 1.0}
+
+    monkeypatch.setattr(scanner, "analyze_symbol", fake_analyze)
+    report = scanner.scan_universe(3, include_report=True)
+
+    assert report["successful_symbols"] == 3
+    assert len(context_calls) == 1
+
+
+def test_scanner_uses_eight_workers_for_parallel_symbol_batches():
+    import app.scanner as scanner
+
+    assert scanner.MAX_SCAN_WORKERS == 8

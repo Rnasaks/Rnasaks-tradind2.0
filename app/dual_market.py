@@ -17,8 +17,10 @@ _LOCK=threading.Lock()
 _HOST_LOCKS={}
 _HOST_LAST={}
 _HOST_GAP_SECONDS={"www.okx.com":0.5}
-_DEFAULT_HOST_GAP_SECONDS=0.2
+_DEFAULT_HOST_GAP_SECONDS=0.12
 _COOLDOWN={}
+_BINANCE_CURSOR=0
+_BINANCE_CURSOR_LOCK=threading.Lock()
 _CACHE={}
 _SYMBOLS=None
 
@@ -58,8 +60,14 @@ def _get(url,params=None):
 
 
 def _binance(path,params=None):
+    """Distribute concurrent public-data requests across official Binance hosts."""
+    global _BINANCE_CURSOR
+    with _BINANCE_CURSOR_LOCK:
+        start=_BINANCE_CURSOR
+        _BINANCE_CURSOR=(_BINANCE_CURSOR+1)%len(BINANCE)
+    hosts=BINANCE[start:]+BINANCE[:start]
     errors=[]
-    for base in BINANCE:
+    for base in hosts:
         try: return _get(base+"/"+path,params)
         except Exception as e: errors.append(f"{base.split('/')[2]}:{type(e).__name__}:{str(e)[:90]}")
     raise RuntimeError("Binance unavailable ("+", ".join(errors)+")")
@@ -88,7 +96,7 @@ def fetch_ohlcv_with_provider(symbol="BTCUSDT",timeframe="1h",limit=300,closed_o
     if timeframe not in TF_SECONDS: raise ValueError("Unsupported timeframe")
     symbol=normalize_symbol(symbol); limit=min(1000,max(2,int(limit)))
     key=(symbol,timeframe,limit,bool(closed_only)); cached=_CACHE.get(key)
-    if cached and time.monotonic()-cached[0]<45: return cached[1].copy(),cached[2]
+    if cached and time.monotonic()-cached[0]<90: return cached[1].copy(),cached[2]
     try:
         rows=_binance("klines",{"symbol":symbol,"interval":timeframe,"limit":limit}); provider="BINANCE"
     except Exception as primary_error:
