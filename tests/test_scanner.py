@@ -225,3 +225,23 @@ def test_scan_universe_reports_provider_coverage(monkeypatch):
         "BINANCE": 1, "OKX": 1
     }
     assert report["provider_summary"]["symbols_with_provider_metadata"] == 2
+
+
+def test_execution_pattern_diagnostics_expose_each_closed_candle_condition():
+    import app.scanner as scanner
+
+    frame = pd.DataFrame({
+        "Open": [104.0], "High": [106.0], "Low": [104.5],
+        "Close": [105.5], "Volume": [1100.0],
+    })
+    metrics = {"prior_high": 105.0, "prior_low": 100.0, "rvol": 1.1, "expansion": False}
+    patterns = scanner._execution_patterns(frame, metrics)
+    diagnostics = scanner._execution_pattern_diagnostics(frame, metrics, patterns)
+
+    assert diagnostics["patterns"]["retest"] is True
+    assert diagnostics["conditions"]["bullish_close"] is True
+    assert diagnostics["conditions"]["close_above_prior_20_high"] is True
+    assert diagnostics["conditions"]["low_retested_prior_20_high"] is True
+    assert diagnostics["conditions"]["retest_rvol_at_least_1_0"] is True
+    assert diagnostics["conditions"]["breakout_rvol_at_least_1_5"] is False
+    assert diagnostics["metrics"]["atr_expansion"] is False
