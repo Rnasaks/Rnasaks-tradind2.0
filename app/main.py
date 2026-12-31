@@ -175,26 +175,26 @@ async def _send_scan_result(chat_id):
             f"{name}={count}" for name,count in report.get("provider_summary", {}).get("symbol_sources", {}).items()
         ) or "unavailable"
         answer = (
-            "RNASAKS ADVANCED SCANNER\\n"
-            f"Data-complete pairs: {report['symbols_scanned']}/{report['symbols_requested']}\\n"
-            f"Pairs attempted: {report['symbols_attempted']} | Failed: {report['symbols_failed']}\\n"
-            f"Scan duration: {report['duration_seconds']:.1f}s\\n"
-            f"Qualified diagnostics: {len(candidates)}\\n"
-            f"Filter rejects (overlapping): HTF {rejects['htf_bias']}, strict slope {rejects['htf_strict_slope']}, 1H trend {rejects['execution_trend_1h']}, pattern {rejects['execution_pattern']}, volatility {rejects['volatility']}, score {rejects['confluence_score']}, R:R {rejects['risk_reward']}, context {rejects['context_unverified']}\\n"
-            f"Top rejection reasons: {reason_summary}\\n"
-            f"Data providers: {provider_mix}\\n"
-            f"Data errors: {failure_text}\\n"
-            + ("\\n".join(lines) if lines else "No candidates passed filters.")
-            + "\\nDiagnostics only; no buy/sell signal or order."
+            "RNASAKS ADVANCED SCANNER\n"
+            f"Data-complete pairs: {report['symbols_scanned']}/{report['symbols_requested']}\n"
+            f"Pairs attempted: {report['symbols_attempted']} | Failed: {report['symbols_failed']}\n"
+            f"Scan duration: {report['duration_seconds']:.1f}s\n"
+            f"Qualified diagnostics: {len(candidates)}\n"
+            f"Filter rejects (overlapping): HTF {rejects['htf_bias']}, strict slope {rejects['htf_strict_slope']}, 1H trend {rejects['execution_trend_1h']}, pattern {rejects['execution_pattern']}, volatility {rejects['volatility']}, score {rejects['confluence_score']}, R:R {rejects['risk_reward']}, context {rejects['context_unverified']}\n"
+            f"Top rejection reasons: {reason_summary}\n"
+            f"Data providers: {provider_mix}\n"
+            f"Data errors: {failure_text}\n"
+            + ("\n".join(lines) if lines else "No candidates passed filters.")
+            + "\nDiagnostics only; no buy/sell signal or order."
         )
     except Exception as exc:
         import logging
         logging.exception("Telegram background /scan failed")
         detail = str(exc).splitlines()[0][:180]
         answer = (
-            "SCAN TEMPORARILY UNAVAILABLE\\n"
-            "Market data provider returned an error. No scan results were generated.\\n"
-            f"Technical detail: {type(exc).__name__}: {detail}\\n"
+            "SCAN TEMPORARILY UNAVAILABLE\n"
+            "Market data provider returned an error. No scan results were generated.\n"
+            f"Technical detail: {type(exc).__name__}: {detail}\n"
             "Please wait and retry /scan. No orders were placed."
         )
     async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
