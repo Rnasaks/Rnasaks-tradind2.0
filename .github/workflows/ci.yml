@@ -2,7 +2,7 @@ name: Python CI
 
 on:
   push:
-    branches: [main, vercel-preview, render-free-advanced-scanner, rnasaks-institutional-spot, phase1-signal-audit, release/phase1-scan-completeness]
+    branches: [main, vercel-preview, render-free-advanced-scanner, rnasaks-institutional-spot, phase1-signal-audit, release/phase1-scan-completeness, feat/provider-observability]
   pull_request:
     branches: [main, render-free-advanced-scanner]
 
