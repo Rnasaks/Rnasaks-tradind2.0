@@ -75,8 +75,8 @@ def _execution_patterns(frame, metrics):
 
 
 def analyze_symbol(symbol):
-    # Fetch independent timeframes concurrently. The shared provider client still
-    # applies a global request-spacing limit and per-host cooldowns.
+    # Fetch independent timeframes concurrently. The provider client serializes
+    # requests per host and applies stricter pacing/cooldowns to OKX.
     with ThreadPoolExecutor(max_workers=len(FRAMES)) as pool:
         futures = {
             tf: pool.submit(fetch_ohlcv_with_provider, symbol, tf, 260, True)
