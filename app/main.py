@@ -151,6 +151,7 @@ def _scan_report(limit=None):
         "symbols_unscanned": scan["unscanned_symbols"],
         "universe_exhausted": scan["universe_exhausted"],
         "failure_reasons": scan["failure_reasons"],
+        "failure_details": scan.get("failure_details", []),
         "provider_summary": scan.get("provider_summary", {}),
         "market_context": rows[0].get("market_context", {}) if rows else {},
         "rejection_counts": rejection_counts,
@@ -181,6 +182,11 @@ async def _send_scan_result(chat_id):
             f"{reason} ({count})"
             for reason,count in sorted(report["failure_reasons"].items(), key=lambda item: item[1], reverse=True)[:3]
         ) or "none"
+        failed_symbol_lines = [
+            f"{item.get('symbol', 'UNKNOWN')}: {item.get('error_type', 'Error')} - {item.get('reason', 'unknown')}"
+            for item in report.get("failure_details", [])[:5]
+        ]
+        failed_symbol_text = "\n".join(failed_symbol_lines) or "none"
         provider_mix = ", ".join(
             f"{name}={count}" for name,count in report.get("provider_summary", {}).get("symbol_sources", {}).items()
         ) or "unavailable"
@@ -235,6 +241,7 @@ async def _send_scan_result(chat_id):
             f"Market context: {context_summary}\n"
             f"Context warnings: {context_warnings}\n"
             f"Data errors: {failure_text}\n"
+            f"Failed symbols (first 5):\n{failed_symbol_text}\n"
             + ("\n".join(lines) if lines else "No candidates passed filters.")
             + "\nDiagnostics only; no buy/sell signal or order."
         )
