@@ -155,3 +155,24 @@ def test_dominance_context_rejects_stale_coinpaprika_fallback(monkeypatch):
     assert result["dominance_context_status"] == "UNVERIFIED"
     assert result["btc_dominance_pct"] is None
     assert "CoinPaprika=ValueError" in result["dominance_warning"]
+
+def test_okx_funding_oi_parses_compact_array_history(monkeypatch):
+    context.clear_context_cache()
+    def fake_okx(path, params=None):
+        if path == "public/funding-rate":
+            return [{"fundingRate": "0.0001"}]
+        if path == "public/open-interest":
+            return [{"oi": "1025"}]
+        if path == "rubik/stat/contracts/open-interest-history":
+            # OKX compact array format: [ts, oi, oiCcy, oiUsd].
+            return [
+                ["1700000000000", "1000", "0.01", "1000"],
+                ["1700003600000", "1025", "0.01025", "1025"],
+            ]
+        raise AssertionError(path)
+    monkeypatch.setattr(context, "_okx", fake_okx)
+    result = context._okx_btc_funding_oi()
+    assert result["funding_oi_context_status"] == "VERIFIED"
+    assert result["oi_change_1h_pct"] == 2.5
+    assert result["funding_oi_provider"] == "OKX_PUBLIC_FUNDING_AND_OI_HISTORY"
+

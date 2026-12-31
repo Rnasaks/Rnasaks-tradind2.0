@@ -148,11 +148,21 @@ def _okx_btc_funding_oi():
         })
         if len(history) < 2:
             raise ValueError("insufficient OKX OI history")
-        ordered = sorted(history, key=lambda row: int(row.get("ts") or 0))
-        old, new = ordered[-2], ordered[-1]
-        old_oi = float(old.get("oiUsd") or old.get("oi") or 0)
-        new_oi = float(new.get("oiUsd") or new.get("oi") or 0)
-        old_ts, new_ts = int(old.get("ts") or 0), int(new.get("ts") or 0)
+        def _history_point(row):
+            # OKX Rubik history has returned both object-shaped and compact
+            # array-shaped records. Array layout: [ts, oi, oiCcy, oiUsd].
+            if isinstance(row, dict):
+                ts = row.get("ts")
+                oi = row.get("oiUsd") or row.get("oi")
+            elif isinstance(row, (list, tuple)) and len(row) >= 2:
+                ts = row[0]
+                oi = row[3] if len(row) > 3 and row[3] not in (None, "") else row[1]
+            else:
+                raise ValueError("unsupported OKX OI history record")
+            return int(ts or 0), float(oi or 0)
+
+        ordered = sorted((_history_point(row) for row in history), key=lambda point: point[0])
+        (old_ts, old_oi), (new_ts, new_oi) = ordered[-2], ordered[-1]
         if old_oi <= 0 or new_oi <= 0 or new_ts <= old_ts:
             raise ValueError("invalid OKX OI history")
         interval_minutes = (new_ts - old_ts) / 60000.0
