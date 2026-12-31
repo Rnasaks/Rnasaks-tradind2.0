@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, vercel-preview, render-free-advanced-scanner, rnasaks-institutional-spot, phase1-signal-audit, release/phase1-scan-completeness]
   pull_request:
-    branches: [main]
+    branches: [main, render-free-advanced-scanner]
 
 jobs:
   test:
