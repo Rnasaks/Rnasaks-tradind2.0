@@ -305,3 +305,24 @@ def test_scan_universe_counts_failures_by_timeframe(monkeypatch):
     report = scanner.scan_universe(2, include_report=True)
 
     assert report["failure_timeframes"] == {"1d": 2}
+
+
+def test_analyze_symbol_preserves_extended_provider_error_detail(monkeypatch):
+    import pytest
+    import app.scanner as scanner
+
+    detail = "OKX HTTP 429; cooldown 900s; detail=" + ("rate-limit " * 35)
+
+    def fake_fetch(symbol, timeframe, limit, closed_only):
+        if timeframe == "1d":
+            raise RuntimeError(detail)
+        return pd.DataFrame(), "OKX"
+
+    monkeypatch.setattr(scanner, "fetch_ohlcv_with_provider", fake_fetch)
+
+    with pytest.raises(RuntimeError) as exc:
+        scanner.analyze_symbol("AAAUSDT", context={})
+
+    assert "TIMEFRAME_DATA_FAILURE[1d]" in str(exc.value)
+    assert "HTTP 429" in str(exc.value)
+    assert "rate-limit" in str(exc.value)
