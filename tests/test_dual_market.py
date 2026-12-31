@@ -113,3 +113,30 @@ def test_fetch_reports_both_provider_failures(monkeypatch):
     message = str(exc.value)
     assert "Binance=RuntimeError: all Binance mirrors unavailable" in message
     assert "OKX=RuntimeError: www.okx.com cooldown active" in message
+
+
+def test_binance_provider_circuit_breaker_skips_all_mirrors(monkeypatch):
+    market._PROVIDER_COOLDOWN["BINANCE"] = market.time.monotonic() + 120
+    calls = []
+    monkeypatch.setattr(market, "_get", lambda *args, **kwargs: calls.append(args) or {})
+    with pytest.raises(RuntimeError, match="Binance provider circuit open"):
+        market._binance("klines", {"symbol": "BTCUSDT"})
+    assert calls == []
+    market._PROVIDER_COOLDOWN.pop("BINANCE", None)
+
+
+def test_binance_418_sets_provider_wide_cooldown(monkeypatch):
+    class Banned:
+        status_code = 418
+        headers = {}
+        def json(self):
+            return {"code": -1003, "msg": "Way too much request weight used; IP banned until 1893456000000."}
+        def raise_for_status(self):
+            raise RuntimeError("HTTP 418")
+
+    monkeypatch.setattr(market.SESSION, "get", lambda *args, **kwargs: Banned())
+    market._PROVIDER_COOLDOWN.pop("BINANCE", None)
+    with pytest.raises(RuntimeError, match="HTTP 418"):
+        market._get("https://api.binance.com/api/v3/time")
+    assert market._PROVIDER_COOLDOWN["BINANCE"] > market.time.monotonic() + 60
+    market._PROVIDER_COOLDOWN.pop("BINANCE", None)
