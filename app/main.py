@@ -144,6 +144,7 @@ def _scan_report(limit=None):
         "universe_exhausted": scan["universe_exhausted"],
         "failure_reasons": scan["failure_reasons"],
         "provider_summary": scan.get("provider_summary", {}),
+        "market_context": rows[0].get("market_context", {}) if rows else {},
         "rejection_counts": rejection_counts,
         "rejection_reason_counts": dict(sorted(reason_counts.items(), key=lambda item: (-item[1], item[0]))),
         "rejection_details": rejection_details[:50],
@@ -174,6 +175,17 @@ async def _send_scan_result(chat_id):
         provider_mix = ", ".join(
             f"{name}={count}" for name,count in report.get("provider_summary", {}).get("symbol_sources", {}).items()
         ) or "unavailable"
+        context = report.get("market_context", {})
+        context_summary = (
+            f"Dominance {context.get('dominance_context_status', 'UNKNOWN')} "
+            f"({context.get('dominance_provider') or 'no provider'}); "
+            f"Funding/OI {context.get('funding_oi_context_status', 'UNKNOWN')} "
+            f"({context.get('funding_oi_provider') or 'no provider'})"
+        )
+        context_warnings = "; ".join(
+            str(context.get(key)) for key in ("dominance_warning", "funding_oi_warning")
+            if context.get(key)
+        ) or "none"
         answer = (
             "RNASAKS ADVANCED SCANNER\n"
             f"Data-complete pairs: {report['symbols_scanned']}/{report['symbols_requested']}\n"
@@ -183,6 +195,8 @@ async def _send_scan_result(chat_id):
             f"Filter rejects (overlapping): HTF {rejects['htf_bias']}, strict slope {rejects['htf_strict_slope']}, 1H trend {rejects['execution_trend_1h']}, pattern {rejects['execution_pattern']}, volatility {rejects['volatility']}, score {rejects['confluence_score']}, R:R {rejects['risk_reward']}, context {rejects['context_unverified']}\n"
             f"Top rejection reasons: {reason_summary}\n"
             f"Data providers: {provider_mix}\n"
+            f"Market context: {context_summary}\n"
+            f"Context warnings: {context_warnings}\n"
             f"Data errors: {failure_text}\n"
             + ("\n".join(lines) if lines else "No candidates passed filters.")
             + "\nDiagnostics only; no buy/sell signal or order."

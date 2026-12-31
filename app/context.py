@@ -95,22 +95,53 @@ def _binance_btc_funding_oi():
 
 
 def _okx_btc_funding_oi():
-    funding = _okx("public/funding-rate", {"instId": "BTC-USDT-SWAP"})
-    oi = _okx("public/open-interest", {"instId": "BTC-USDT-SWAP", "instType": "SWAP"})
+    inst_id = "BTC-USDT-SWAP"
+    funding = _okx("public/funding-rate", {"instId": inst_id})
+    oi = _okx("public/open-interest", {"instId": inst_id, "instType": "SWAP"})
     if not funding or not oi:
         raise ValueError("empty OKX derivatives response")
     rate = float(funding[0]["fundingRate"])
-    # Current OI is not an OI trend. Do not mark this feed verified without a
-    # comparable historical observation.
+    current_oi = float(oi[0].get("oi") or 0)
+    if current_oi <= 0:
+        raise ValueError("invalid current OKX open interest")
+
+    # A current OI snapshot is useful context, but it is not an OI trend.
+    # Keep the partial funding data visible while failing closed on verification.
+    try:
+        history = _okx("rubik/stat/contracts/open-interest-history", {
+            "instId": inst_id, "period": "1H", "limit": "2",
+        })
+        if len(history) < 2:
+            raise ValueError("insufficient OKX OI history")
+        ordered = sorted(history, key=lambda row: int(row.get("ts") or 0))
+        old, new = ordered[-2], ordered[-1]
+        old_oi = float(old.get("oiUsd") or old.get("oi") or 0)
+        new_oi = float(new.get("oiUsd") or new.get("oi") or 0)
+        old_ts, new_ts = int(old.get("ts") or 0), int(new.get("ts") or 0)
+        if old_oi <= 0 or new_oi <= 0 or new_ts <= old_ts:
+            raise ValueError("invalid OKX OI history")
+        interval_minutes = (new_ts - old_ts) / 60000.0
+        if not 45 <= interval_minutes <= 75:
+            raise ValueError("OKX OI observations are not one hour apart")
+        change = (new_oi / old_oi - 1.0) * 100.0
+        status = "VERIFIED"
+        warning = "EXTREME_BTC_FUNDING" if abs(rate) >= 0.0005 else None
+        oi_value = new_oi
+    except Exception as exc:
+        change = None
+        status = "UNVERIFIED"
+        warning = "OI_CHANGE_HISTORY_UNAVAILABLE:" + type(exc).__name__
+        oi_value = current_oi
+
     return {
-        "funding_oi_context_status": "UNVERIFIED",
-        "funding_oi_provider": "OKX_PUBLIC",
-        "funding_benchmark": "BTC-USDT-SWAP",
+        "funding_oi_context_status": status,
+        "funding_oi_provider": "OKX_PUBLIC_FUNDING_AND_OI_HISTORY" if status == "VERIFIED" else "OKX_PUBLIC",
+        "funding_benchmark": inst_id,
         "funding_rate": rate, "funding_rate_pct": rate * 100.0,
-        "oi_change_1h_pct": None,
-        "open_interest_value": float(oi[0].get("oi") or 0),
-        "funding_oi_block": False,
-        "funding_oi_warning": "OI_CHANGE_HISTORY_UNAVAILABLE",
+        "oi_change_1h_pct": round(change, 4) if change is not None else None,
+        "open_interest_value": oi_value,
+        "funding_oi_block": abs(rate) >= 0.0005,
+        "funding_oi_warning": warning,
         "funding_oi_timestamp": int(time.time()),
     }
 
