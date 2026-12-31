@@ -285,7 +285,7 @@ def test_analyze_symbol_identifies_timeframe_data_failure(monkeypatch):
     def fake_fetch(symbol, timeframe, limit, closed_only):
         if timeframe == "4h":
             raise ValueError("Insufficient closed candles from OKX: 184")
-        raise RuntimeError("unused")
+        return pd.DataFrame(), "OKX"
 
     monkeypatch.setattr(scanner, "fetch_ohlcv_with_provider", fake_fetch)
 
