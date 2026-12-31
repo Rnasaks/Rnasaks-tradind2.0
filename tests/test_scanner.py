@@ -189,10 +189,10 @@ def test_scan_universe_fetches_market_context_once(monkeypatch):
     assert len(context_calls) == 1
 
 
-def test_scanner_uses_eight_workers_for_parallel_symbol_batches():
+def test_scanner_limits_symbol_concurrency_to_reduce_provider_pressure():
     import app.scanner as scanner
 
-    assert scanner.MAX_SCAN_WORKERS == 8
+    assert scanner.MAX_SCAN_WORKERS == 2
 
 
 def test_scan_universe_reports_provider_coverage(monkeypatch):
@@ -245,3 +245,30 @@ def test_execution_pattern_diagnostics_expose_each_closed_candle_condition():
     assert diagnostics["conditions"]["retest_rvol_at_least_1_0"] is True
     assert diagnostics["conditions"]["breakout_rvol_at_least_1_5"] is False
     assert diagnostics["metrics"]["atr_expansion"] is False
+
+
+
+def test_scan_universe_stops_backfill_after_systemic_provider_outage(monkeypatch):
+    import app.scanner as scanner
+
+    symbols = [f"PAIR{i:02d}USDT" for i in range(75)]
+    monkeypatch.setattr(scanner, "top_usdt_symbols", lambda limit: symbols[:limit])
+    calls = []
+
+    def fake_analyze(symbol, context=None):
+        calls.append(symbol)
+        raise RuntimeError(
+            "All market-data providers failed; "
+            "Binance=RuntimeError: provider circuit open; "
+            "OKX=RuntimeError: cooldown active"
+        )
+
+    monkeypatch.setattr(scanner, "analyze_symbol", fake_analyze)
+    report = scanner.scan_universe(50, include_report=True)
+
+    assert report["provider_outage_detected"] is True
+    assert report["attempted_symbols"] == scanner.PROVIDER_OUTAGE_FAILURE_THRESHOLD
+    assert report["failed_symbols"] == scanner.PROVIDER_OUTAGE_FAILURE_THRESHOLD
+    assert report["successful_symbols"] == 0
+    assert report["unscanned_symbols"] == 75 - scanner.PROVIDER_OUTAGE_FAILURE_THRESHOLD
+    assert len(calls) == scanner.PROVIDER_OUTAGE_FAILURE_THRESHOLD
