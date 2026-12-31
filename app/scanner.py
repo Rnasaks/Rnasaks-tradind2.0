@@ -242,6 +242,7 @@ def scan_universe(limit=50, include_report=False):
     # lookup per symbol. Context is cached and shared read-only across workers.
     shared_context = market_context()
     failures = Counter()
+    failure_details = []
     attempted = 0
     provider_outage_failures = 0
     provider_outage_suspected = False
@@ -272,6 +273,7 @@ def scan_universe(limit=50, include_report=False):
                 except Exception as exc:
                     reason = str(exc).splitlines()[0][:160] or type(exc).__name__
                     failures[f"{type(exc).__name__}: {reason}"] += 1
+                    failure_details.append({"symbol": symbol, "error_type": type(exc).__name__, "reason": reason})
                     if "All market-data providers failed;" in reason:
                         provider_outage_failures += 1
                         provider_outage_suspected = True
@@ -300,6 +302,7 @@ def scan_universe(limit=50, include_report=False):
         except Exception as exc:
             reason = str(exc).splitlines()[0][:160] or type(exc).__name__
             failures[f"{type(exc).__name__}: {reason}"] += 1
+            failure_details.append({"symbol": symbol, "error_type": type(exc).__name__, "reason": reason})
             log.warning("scan failed %s: %s", symbol, reason)
 
     results.sort(key=lambda r: (r["confluence_score"], r["rvol_15m"]), reverse=True)
@@ -333,6 +336,7 @@ def scan_universe(limit=50, include_report=False):
         "provider_outage_detected": provider_outage_detected,
         "provider_outage_suspected": provider_outage_suspected,
         "failure_reasons": dict(failures),
+        "failure_details": failure_details[:100],
         "duration_seconds": round(time.monotonic() - started, 2),
         "workers": MAX_SCAN_WORKERS,
     }
