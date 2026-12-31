@@ -190,4 +190,25 @@ def test_okx_history_candles_backfills_short_recent_window(monkeypatch):
     frame, provider = market.fetch_ohlcv_with_provider("ETHUSDT", "1h", 260, False)
     assert provider == "OKX"
     assert len(frame) >= 205
-    assert any(path == "market/history-candles" for path, _ in calls)
+    history_calls=[params for path,params in calls if path=="market/history-candles"]
+    assert history_calls
+    assert int(history_calls[0]["after"]) == now - 168*3600000
+    assert frame.index.is_monotonic_increasing
+    assert frame.index.is_unique
+
+
+def test_okx_insufficient_candles_report_pagination_diagnostics(monkeypatch):
+    market._CACHE.clear()
+    monkeypatch.setattr(market,"_binance",lambda *a,**k: (_ for _ in ()).throw(RuntimeError("Binance blocked")))
+    def fake_okx(path,params=None):
+        if path=="market/candles":
+            return rows(168)
+        return []
+    monkeypatch.setattr(market,"_okx",fake_okx)
+    with pytest.raises(ValueError) as exc:
+        market.fetch_ohlcv_with_provider("NEWUSDT","1h",220,False)
+    message=str(exc.value)
+    assert "Insufficient closed candles from OKX: 168" in message
+    assert "latest_raw=168" in message
+    assert "history_pages=1" in message
+    assert "history_added_closed=0" in message

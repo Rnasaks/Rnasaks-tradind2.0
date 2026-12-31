@@ -139,38 +139,63 @@ def fetch_ohlcv_with_provider(symbol="BTCUSDT",timeframe="1h",limit=300,closed_o
     symbol=normalize_symbol(symbol); limit=min(1000,max(2,int(limit)))
     key=(symbol,timeframe,limit,bool(closed_only)); cached=_CACHE.get(key)
     if cached and time.monotonic()-cached[0]<90: return cached[1].copy(),cached[2]
+    okx_candle_diagnostics={}
     try:
         rows=_binance("klines",{"symbol":symbol,"interval":timeframe,"limit":limit}); provider="BINANCE"
     except Exception as primary_error:
         try:
             inst_id=symbol[:-4]+"-USDT"
-            rows=_okx("market/candles",{"instId":inst_id,"bar":OKX_BAR[timeframe],"limit":str(limit)})
+            # OKX latest candles accepts at most 300 rows per request. Keep
+            # the request within that documented cap even when callers ask
+            # for a larger history window; older bars are fetched separately.
+            latest_limit=min(limit,300)
+            rows=_okx("market/candles",{"instId":inst_id,"bar":OKX_BAR[timeframe],"limit":str(latest_limit)})
             provider="OKX"
+            latest_raw_count=len(rows)
             if closed_only:
                 now=int(time.time()*1000); dur=TF_SECONDS[timeframe]*1000
                 rows=[r for r in rows if int(r[0])+dur<=now and (len(r)<9 or str(r[8])=="1")]
             # The latest-candles endpoint can return fewer rows for older or
             # newly migrated instruments. Backfill older closed bars through
             # OKX's history-candles cursor before deciding data is insufficient.
-            if len(rows)<205:
+            latest_closed_count=len(rows)
+            history_pages=0
+            history_added=0
+            if len(rows)<max(205,limit):
                 history_rows=list(rows)
                 seen={int(r[0]) for r in history_rows}
-                for _ in range(4):
-                    if len(history_rows)>=limit or not history_rows:
+                cursor=min(seen) if seen else None
+                # OKX history-candles supports up to 100 rows per page. The
+                # cursor must move strictly backwards; duplicate/overlapping
+                # pages are recorded and stop pagination rather than looping.
+                for _ in range(8):
+                    if len(history_rows)>=max(205,limit) or cursor is None:
                         break
-                    cursor=min(seen)
                     page=_okx("market/history-candles",{
                         "instId":inst_id,"bar":OKX_BAR[timeframe],
                         "after":str(cursor),"limit":"100",
                     })
+                    history_pages+=1
+                    page_timestamps=[int(r[0]) for r in page]
+                    older_timestamps=[ts for ts in page_timestamps if ts<cursor]
                     added=[r for r in page if int(r[0]) not in seen]
-                    if not added:
-                        break
                     for row in added:
                         seen.add(int(row[0]))
                         if not closed_only or (int(row[0])+TF_SECONDS[timeframe]*1000<=now and (len(row)<9 or str(row[8])=="1")):
                             history_rows.append(row)
+                            history_added+=1
+                    next_cursor=min(older_timestamps) if older_timestamps else None
+                    if not added or next_cursor is None or next_cursor>=cursor:
+                        break
+                    cursor=next_cursor
                 rows=history_rows
+            okx_candle_diagnostics={
+                "latest_raw":latest_raw_count,
+                "latest_closed":latest_closed_count,
+                "history_pages":history_pages,
+                "history_added_closed":history_added,
+                "final_unique":len({int(r[0]) for r in rows}),
+            }
         except Exception as fallback_error:
             # Preserve both provider failures. Previously the OKX cooldown error
             # hid the original Binance mirror failures, making incidents hard
@@ -183,7 +208,14 @@ def fetch_ohlcv_with_provider(symbol="BTCUSDT",timeframe="1h",limit=300,closed_o
     if closed_only and provider=="BINANCE":
         now=int(time.time()*1000); dur=TF_SECONDS[timeframe]*1000
         rows=[r for r in rows if int(r[0])+dur<=now]
-    if len(rows)<205: raise ValueError(f"Insufficient closed candles from {provider}: {len(rows)}")
+    if len(rows)<205:
+        detail=""
+        if provider=="OKX" and okx_candle_diagnostics:
+            detail=" ("+", ".join(f"{key}={value}" for key,value in okx_candle_diagnostics.items())+")"
+        raise ValueError(f"Insufficient closed candles from {provider}: {len(rows)}{detail}")
+    # Keep one row per candle timestamp and sort before frame construction.
+    unique_rows={int(row[0]):row for row in rows}
+    rows=[unique_rows[ts] for ts in sorted(unique_rows)]
     frame=_frame(rows); _CACHE[key]=(time.monotonic(),frame.copy(),provider)
     if len(_CACHE)>500:
         for old in sorted(_CACHE,key=lambda k:_CACHE[k][0])[:100]: _CACHE.pop(old,None)
