@@ -162,15 +162,24 @@ def fetch_ohlcv_with_provider(symbol="BTCUSDT",timeframe="1h",limit=300,closed_o
             latest_closed_count=len(rows)
             history_pages=0
             history_added=0
+            history_last_page_raw=0
+            history_last_page_older=0
+            history_last_page_min_ts=None
+            history_last_page_max_ts=None
+            history_stop_reason="not_needed"
             if len(rows)<max(205,limit):
                 history_rows=list(rows)
                 seen={int(r[0]) for r in history_rows}
                 cursor=min(seen) if seen else None
-                # OKX history-candles supports up to 100 rows per page. The
-                # cursor must move strictly backwards; duplicate/overlapping
-                # pages are recorded and stop pagination rather than looping.
+                history_stop_reason="page_limit_reached"
+                # OKX "after" is exclusive and returns candles strictly older
+                # than the supplied timestamp. Never append non-older rows.
                 for _ in range(8):
-                    if len(history_rows)>=max(205,limit) or cursor is None:
+                    if len(history_rows)>=max(205,limit):
+                        history_stop_reason="target_reached"
+                        break
+                    if cursor is None:
+                        history_stop_reason="no_cursor"
                         break
                     page=_okx("market/history-candles",{
                         "instId":inst_id,"bar":OKX_BAR[timeframe],
@@ -179,22 +188,44 @@ def fetch_ohlcv_with_provider(symbol="BTCUSDT",timeframe="1h",limit=300,closed_o
                     history_pages+=1
                     page_timestamps=[int(r[0]) for r in page]
                     older_timestamps=[ts for ts in page_timestamps if ts<cursor]
-                    added=[r for r in page if int(r[0]) not in seen]
+                    history_last_page_raw=len(page)
+                    history_last_page_older=len(older_timestamps)
+                    history_last_page_min_ts=min(page_timestamps) if page_timestamps else None
+                    history_last_page_max_ts=max(page_timestamps) if page_timestamps else None
+                    if not page:
+                        history_stop_reason="empty_history_page"
+                        break
+                    if not older_timestamps:
+                        history_stop_reason="page_has_no_older_timestamps"
+                        break
+                    added=[r for r in page if int(r[0])<cursor and int(r[0]) not in seen]
                     for row in added:
-                        seen.add(int(row[0]))
-                        if not closed_only or (int(row[0])+TF_SECONDS[timeframe]*1000<=now and (len(row)<9 or str(row[8])=="1")):
+                        ts=int(row[0])
+                        seen.add(ts)
+                        if not closed_only or (ts+TF_SECONDS[timeframe]*1000<=now and (len(row)<9 or str(row[8])=="1")):
                             history_rows.append(row)
                             history_added+=1
-                    next_cursor=min(older_timestamps) if older_timestamps else None
-                    if not added or next_cursor is None or next_cursor>=cursor:
+                    next_cursor=min(older_timestamps)
+                    if not added:
+                        history_stop_reason="page_contains_no_new_unique_rows"
+                        break
+                    if next_cursor>=cursor:
+                        history_stop_reason="cursor_did_not_move_backwards"
                         break
                     cursor=next_cursor
+                else:
+                    history_stop_reason="page_limit_reached"
                 rows=history_rows
             okx_candle_diagnostics={
                 "latest_raw":latest_raw_count,
                 "latest_closed":latest_closed_count,
                 "history_pages":history_pages,
+                "history_last_page_raw":history_last_page_raw,
+                "history_last_page_older":history_last_page_older,
+                "history_last_page_min_ts":history_last_page_min_ts,
+                "history_last_page_max_ts":history_last_page_max_ts,
                 "history_added_closed":history_added,
+                "history_stop_reason":history_stop_reason,
                 "final_unique":len({int(r[0]) for r in rows}),
             }
         except Exception as fallback_error:

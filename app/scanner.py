@@ -121,7 +121,16 @@ def analyze_symbol(symbol, context=None):
             tf: pool.submit(fetch_ohlcv_with_provider, symbol, tf, 260, True)
             for tf in FRAMES
         }
-        fetched = {tf: futures[tf].result() for tf in FRAMES}
+        fetched = {}
+        for tf in FRAMES:
+            try:
+                fetched[tf] = futures[tf].result()
+            except Exception as exc:
+                # Preserve the exact timeframe so a missing-history failure is
+                # distinguishable from an exchange-wide provider outage.
+                raise RuntimeError(
+                    f"TIMEFRAME_DATA_FAILURE[{tf}]: {type(exc).__name__}: {str(exc)[:260]}"
+                ) from exc
     frames = {tf: item[0] for tf, item in fetched.items()}
     providers = {tf: item[1] for tf, item in fetched.items()}
     m = {tf: _frame_metrics(frames[tf]) for tf in FRAMES}
@@ -245,6 +254,7 @@ def scan_universe(limit=50, include_report=False):
     shared_context = market_context()
     failures = Counter()
     failure_details = []
+    failure_timeframes = Counter()
     attempted = 0
     provider_outage_failures = 0
     provider_outage_suspected = False
@@ -276,6 +286,9 @@ def scan_universe(limit=50, include_report=False):
                     reason = str(exc).splitlines()[0][:160] or type(exc).__name__
                     failures[f"{type(exc).__name__}: {reason}"] += 1
                     failure_details.append({"symbol": symbol, "error_type": type(exc).__name__, "reason": reason})
+                    if reason.startswith("TIMEFRAME_DATA_FAILURE["):
+                        timeframe = reason.split("[", 1)[1].split("]", 1)[0]
+                        failure_timeframes[timeframe] += 1
                     if "All market-data providers failed;" in reason:
                         provider_outage_failures += 1
                         provider_outage_suspected = True
@@ -305,6 +318,9 @@ def scan_universe(limit=50, include_report=False):
             reason = str(exc).splitlines()[0][:160] or type(exc).__name__
             failures[f"{type(exc).__name__}: {reason}"] += 1
             failure_details.append({"symbol": symbol, "error_type": type(exc).__name__, "reason": reason})
+            if reason.startswith("TIMEFRAME_DATA_FAILURE["):
+                timeframe = reason.split("[", 1)[1].split("]", 1)[0]
+                failure_timeframes[timeframe] += 1
             log.warning("scan failed %s: %s", symbol, reason)
 
     results.sort(key=lambda r: (r["confluence_score"], r["rvol_15m"]), reverse=True)
@@ -339,6 +355,7 @@ def scan_universe(limit=50, include_report=False):
         "provider_outage_suspected": provider_outage_suspected,
         "failure_reasons": dict(failures),
         "failure_details": failure_details[:100],
+        "failure_timeframes": dict(sorted(failure_timeframes.items())),
         "duration_seconds": round(time.monotonic() - started, 2),
         "workers": MAX_SCAN_WORKERS,
     }

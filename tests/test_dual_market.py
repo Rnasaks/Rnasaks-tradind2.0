@@ -212,3 +212,27 @@ def test_okx_insufficient_candles_report_pagination_diagnostics(monkeypatch):
     assert "latest_raw=168" in message
     assert "history_pages=1" in message
     assert "history_added_closed=0" in message
+    assert "history_last_page_raw=0" in message
+    assert "history_last_page_older=0" in message
+    assert "history_stop_reason=empty_history_page" in message
+
+
+def test_okx_history_does_not_append_non_older_page_rows(monkeypatch):
+    market._CACHE.clear()
+    monkeypatch.setattr(market, "_binance", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Binance blocked")))
+
+    def fake_okx(path, params=None):
+        if path == "market/candles":
+            return rows(168)
+        # These timestamps are not strictly older than the cursor (0).
+        return rows(10)
+
+    monkeypatch.setattr(market, "_okx", fake_okx)
+    with pytest.raises(ValueError) as exc:
+        market.fetch_ohlcv_with_provider("ODDUSDT", "1h", 220, False)
+
+    message = str(exc.value)
+    assert "history_last_page_raw=10" in message
+    assert "history_last_page_older=0" in message
+    assert "history_added_closed=0" in message
+    assert "history_stop_reason=page_has_no_older_timestamps" in message
