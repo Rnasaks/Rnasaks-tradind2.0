@@ -152,6 +152,7 @@ def _scan_report(limit=None):
         "universe_exhausted": scan["universe_exhausted"],
         "failure_reasons": scan["failure_reasons"],
         "failure_details": scan.get("failure_details", []),
+        "failure_timeframes": scan.get("failure_timeframes", {}),
         "provider_summary": scan.get("provider_summary", {}),
         "market_context": rows[0].get("market_context", {}) if rows else {},
         "rejection_counts": rejection_counts,
@@ -187,6 +188,9 @@ async def _send_scan_result(chat_id):
             for item in report.get("failure_details", [])[:5]
         ]
         failed_symbol_text = "\n".join(failed_symbol_lines) or "none"
+        timeframe_failures = ", ".join(
+            f"{timeframe}={count}" for timeframe, count in report.get("failure_timeframes", {}).items()
+        ) or "unclassified"
         provider_mix = ", ".join(
             f"{name}={count}" for name,count in report.get("provider_summary", {}).get("symbol_sources", {}).items()
         ) or "unavailable"
@@ -241,6 +245,7 @@ async def _send_scan_result(chat_id):
             f"Market context: {context_summary}\n"
             f"Context warnings: {context_warnings}\n"
             f"Data errors: {failure_text}\n"
+            f"Failure timeframe counts: {timeframe_failures}\n"
             f"Failed symbols (first 5):\n{failed_symbol_text}\n"
             + ("\n".join(lines) if lines else "No candidates passed filters.")
             + "\nDiagnostics only; no buy/sell signal or order."
