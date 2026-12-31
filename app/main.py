@@ -159,7 +159,7 @@ async def cron_scan(authorization:str|None=Header(default=None)):
     if not secret or authorization!=f"Bearer {secret}":
         raise HTTPException(401,"Unauthorized cron request")
     report=await asyncio.to_thread(_scan_report,settings.scan_top_n)
-    capture_event(app,"rnasaks_scan_completed",{
+    await capture_event(app,"rnasaks_scan_completed",{
         "symbols_requested":report["symbols_requested"],
         "symbols_scanned":report["symbols_scanned"],
         "symbols_failed":report["symbols_failed"],
@@ -185,7 +185,7 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
     if str(chat.get("id"))!=str(settings.telegram_target_chat_id):
         raise HTTPException(403,"Unauthorized Telegram chat")
     cmd=incoming.split()[0].split("@")[0].lower() if incoming else ""
-    capture_event(app,"rnasaks_telegram_command",{"command":cmd.lstrip("/")})
+    await capture_event(app,"rnasaks_telegram_command",{"command":cmd.lstrip("/")})
     con=connect()
     try:
         if cmd in {"/start","/help"}:
