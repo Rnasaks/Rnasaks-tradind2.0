@@ -275,3 +275,33 @@ def test_scan_universe_stops_backfill_after_systemic_provider_outage(monkeypatch
     assert report["successful_symbols"] == 0
     assert report["unscanned_symbols"] == 75 - scanner.PROVIDER_OUTAGE_FAILURE_THRESHOLD
     assert len(calls) == scanner.PROVIDER_OUTAGE_FAILURE_THRESHOLD
+
+
+
+def test_analyze_symbol_identifies_timeframe_data_failure(monkeypatch):
+    import pytest
+    import app.scanner as scanner
+
+    def fake_fetch(symbol, timeframe, limit, closed_only):
+        if timeframe == "4h":
+            raise ValueError("Insufficient closed candles from OKX: 184")
+        raise RuntimeError("unused")
+
+    monkeypatch.setattr(scanner, "fetch_ohlcv_with_provider", fake_fetch)
+
+    with pytest.raises(RuntimeError, match=r"TIMEFRAME_DATA_FAILURE\[4h\].*Insufficient closed candles"):
+        scanner.analyze_symbol("AAAUSDT", context={})
+
+
+def test_scan_universe_counts_failures_by_timeframe(monkeypatch):
+    import app.scanner as scanner
+
+    monkeypatch.setattr(scanner, "top_usdt_symbols", lambda limit: ["AAAUSDT", "BBBUSDT"])
+
+    def fake_analyze(symbol, context=None):
+        raise RuntimeError("TIMEFRAME_DATA_FAILURE[1d]: ValueError: Insufficient closed candles")
+
+    monkeypatch.setattr(scanner, "analyze_symbol", fake_analyze)
+    report = scanner.scan_universe(2, include_report=True)
+
+    assert report["failure_timeframes"] == {"1d": 2}
