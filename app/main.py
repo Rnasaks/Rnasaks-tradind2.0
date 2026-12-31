@@ -12,6 +12,22 @@ app.include_router(router)
 telegram_registration_status="not_configured"
 telegram_menu_status="not_configured"
 
+# Coalesce overlapping Telegram /scan requests in this process. A later
+# request after completion starts a fresh scan; callers share the same result.
+_scan_task: asyncio.Task | None = None
+_scan_task_lock = asyncio.Lock()
+
+
+async def _get_shared_scan_report():
+    global _scan_task
+    async with _scan_task_lock:
+        if _scan_task is None or _scan_task.done():
+            _scan_task = asyncio.create_task(
+                asyncio.to_thread(_scan_report, settings.scan_top_n)
+            )
+        task = _scan_task
+    return await asyncio.shield(task)
+
 
 @app.on_event("startup")
 def register_render_telegram_webhook():
@@ -240,7 +256,7 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
             con.close()
             try:
                 report=await asyncio.wait_for(
-                    asyncio.to_thread(_scan_report, settings.scan_top_n),
+                    _get_shared_scan_report(),
                     timeout=150,
                 )
                 candidates=report["candidates"]
