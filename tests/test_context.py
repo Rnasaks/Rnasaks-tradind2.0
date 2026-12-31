@@ -79,3 +79,33 @@ def test_market_context_keeps_news_status_explicit(monkeypatch):
     monkeypatch.setattr(context, "funding_oi_context", lambda: {"funding_oi_context_status": "VERIFIED"})
     result = context.market_context()
     assert result["news_context_status"] == "UNVERIFIED"
+
+
+def test_okx_funding_oi_verifies_with_comparable_hourly_history(monkeypatch):
+    context.clear_context_cache()
+    def fake_okx(path, params=None):
+        if path == "public/funding-rate":
+            return [{"fundingRate": "0.0001"}]
+        if path == "rubik/stat/contracts/open-interest-history":
+            return [
+                {"ts": "1700000000000", "oiUsd": "1000"},
+                {"ts": "1700003600000", "oiUsd": "1025"},
+            ]
+        raise AssertionError(path)
+    monkeypatch.setattr(context, "_okx", fake_okx)
+    result = context._okx_btc_funding_oi()
+    assert result["funding_oi_context_status"] == "VERIFIED"
+    assert result["oi_change_1h_pct"] == 2.5
+    assert result["funding_oi_provider"] == "OKX_PUBLIC_FUNDING_AND_OI_HISTORY"
+
+
+def test_okx_funding_oi_stays_unverified_without_two_hourly_points(monkeypatch):
+    context.clear_context_cache()
+    def fake_okx(path, params=None):
+        if path == "public/funding-rate":
+            return [{"fundingRate": "0.0001"}]
+        return [{"ts": "1700000000000", "oiUsd": "1000"}]
+    monkeypatch.setattr(context, "_okx", fake_okx)
+    import pytest
+    with pytest.raises(ValueError, match="insufficient OKX funding/OI history"):
+        context._okx_btc_funding_oi()
