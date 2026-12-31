@@ -1,0 +1,81 @@
+import app.context as context
+
+
+def test_dominance_context_validates_btc_and_usdt_percentages(monkeypatch):
+    context.clear_context_cache()
+    monkeypatch.setattr(context, "_get_json", lambda *a, **k: {
+        "data": {
+            "market_cap_percentage": {"btc": 56.2, "usdt": 5.1},
+            "total_market_cap": {"usd": 2_500_000_000_000},
+        }
+    })
+    result = context.dominance_context()
+    assert result["dominance_context_status"] == "VERIFIED"
+    assert result["btc_dominance_pct"] == 56.2
+    assert result["usdt_dominance_pct"] == 5.1
+    assert result["dominance_provider"] == "COINGECKO_GLOBAL"
+
+
+def test_dominance_context_fails_closed_when_usdt_metric_missing(monkeypatch):
+    context.clear_context_cache()
+    monkeypatch.setattr(context, "_get_json", lambda *a, **k: {
+        "data": {"market_cap_percentage": {"btc": 56.2}}
+    })
+    result = context.dominance_context()
+    assert result["dominance_context_status"] == "UNVERIFIED"
+    assert result["btc_dominance_pct"] is None
+
+
+def test_binance_funding_and_oi_context_requires_comparable_history(monkeypatch):
+    context.clear_context_cache()
+    def fake_get(url, params=None):
+        if url.endswith("/fapi/v1/premiumIndex"):
+            return {"lastFundingRate": "0.0001"}
+        return [
+            {"sumOpenInterestValue": "1000"},
+            {"sumOpenInterestValue": "1020"},
+        ]
+    monkeypatch.setattr(context, "_get_json", fake_get)
+    result = context.funding_oi_context()
+    assert result["funding_oi_context_status"] == "VERIFIED"
+    assert result["funding_rate_pct"] == 0.01
+    assert result["oi_change_1h_pct"] == 2.0
+    assert result["funding_oi_block"] is False
+
+
+def test_extreme_funding_is_reported_as_risk_block(monkeypatch):
+    context.clear_context_cache()
+    def fake_get(url, params=None):
+        if url.endswith("/fapi/v1/premiumIndex"):
+            return {"lastFundingRate": "0.0008"}
+        return [
+            {"sumOpenInterestValue": "1000"},
+            {"sumOpenInterestValue": "1010"},
+        ]
+    monkeypatch.setattr(context, "_get_json", fake_get)
+    result = context.funding_oi_context()
+    assert result["funding_oi_context_status"] == "VERIFIED"
+    assert result["funding_oi_block"] is True
+    assert result["funding_oi_warning"] == "EXTREME_BTC_FUNDING"
+
+
+def test_okx_fallback_does_not_claim_oi_trend_without_history(monkeypatch):
+    context.clear_context_cache()
+    monkeypatch.setattr(context, "_get_json", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Binance down")))
+    def fake_okx(path, params=None):
+        if path == "public/funding-rate":
+            return [{"fundingRate": "0.0001"}]
+        return [{"oi": "12345"}]
+    monkeypatch.setattr(context, "_okx", fake_okx)
+    result = context.funding_oi_context()
+    assert result["funding_oi_provider"] == "OKX_PUBLIC"
+    assert result["funding_oi_context_status"] == "UNVERIFIED"
+    assert result["oi_change_1h_pct"] is None
+
+
+def test_market_context_keeps_news_status_explicit(monkeypatch):
+    context.clear_context_cache()
+    monkeypatch.setattr(context, "dominance_context", lambda: {"dominance_context_status": "VERIFIED"})
+    monkeypatch.setattr(context, "funding_oi_context", lambda: {"funding_oi_context_status": "VERIFIED"})
+    result = context.market_context()
+    assert result["news_context_status"] == "UNVERIFIED"

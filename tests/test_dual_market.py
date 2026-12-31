@@ -1,3 +1,4 @@
+import pandas as pd
 import app.dual_market as market
 import app.market as binance_market
 import pytest
@@ -20,3 +21,61 @@ def test_crosscheck_never_uses_okx(monkeypatch):
     monkeypatch.setattr(binance_market,"_get_binance",lambda *a,**k: (_ for _ in ()).throw(RuntimeError("Binance blocked")))
     with pytest.raises(RuntimeError,match="Binance blocked"):
         binance_market.crosscheck_tv_close("BTCUSDT","15",3600,1.5)
+
+
+def test_fetch_ohlcv_excludes_in_progress_binance_candle(monkeypatch):
+    rows = []
+    for i in range(206):
+        ts = i * 15 * 60 * 1000
+        rows.append([ts, "100", "102", "99", "101", "1000", ts + 899999,
+                     "101000", 100, "500", "50000", "0"])
+
+    monkeypatch.setattr(market, "_binance", lambda *args, **kwargs: rows)
+    monkeypatch.setattr(market.time, "time", lambda: (205 * 15 * 60) + 450)
+    market._CACHE.clear()
+
+    frame, provider = market.fetch_ohlcv_with_provider(
+        "BTCUSDT", "15m", limit=206, closed_only=True
+    )
+
+    assert provider == "BINANCE"
+    assert len(frame) == 205
+    assert frame.index[-1] == pd.to_datetime(204 * 15 * 60 * 1000, unit="ms", utc=True)
+
+
+def test_okx_requests_use_provider_specific_spacing(monkeypatch):
+    waits = []
+    class Response:
+        status_code = 200
+        headers = {}
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return {"ok": True}
+
+    monkeypatch.setattr(market.SESSION, "get", lambda *a, **k: Response())
+    monkeypatch.setattr(market.time, "sleep", waits.append)
+    market._HOST_LAST["www.okx.com"] = market.time.monotonic() - 0.1
+    market._get("https://www.okx.com/api/v5/market/candles")
+    assert waits and waits[0] >= 0.35
+
+
+def test_provider_cooldown_reports_remaining_time(monkeypatch):
+    host = "www.okx.com"
+    market._COOLDOWN[host] = market.time.monotonic() + 40
+    with pytest.raises(RuntimeError, match=r"www.okx.com cooldown active; retry in \d+s"):
+        market._get("https://www.okx.com/api/v5/market/candles")
+    market._COOLDOWN.pop(host, None)
+
+
+def test_rate_limit_honors_retry_after(monkeypatch):
+    class RateLimited:
+        status_code = 429
+        headers = {"Retry-After": "45"}
+        def raise_for_status(self):
+            raise RuntimeError("HTTP 429")
+    monkeypatch.setattr(market.SESSION, "get", lambda *a, **k: RateLimited())
+    with pytest.raises(RuntimeError, match="HTTP 429; cooldown 45s"):
+        market._get("https://www.okx.com/api/v5/market/candles")
+    assert market._COOLDOWN["www.okx.com"] - market.time.monotonic() > 40
+    market._COOLDOWN.pop("www.okx.com", None)
