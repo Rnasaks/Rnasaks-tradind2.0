@@ -192,7 +192,7 @@ def test_okx_history_candles_backfills_short_recent_window(monkeypatch):
     assert len(frame) >= 205
     history_calls=[params for path,params in calls if path=="market/history-candles"]
     assert history_calls
-    assert int(history_calls[0]["after"]) < int(rows(168)[0][0]) + 168*3600000
+    assert int(history_calls[0]["after"]) == now - 168*3600000
     assert frame.index.is_monotonic_increasing
     assert frame.index.is_unique
 
