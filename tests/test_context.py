@@ -115,3 +115,43 @@ def test_okx_funding_oi_stays_unverified_without_two_hourly_points(monkeypatch):
     assert result["funding_oi_provider"] == "OKX_PUBLIC"
     assert result["oi_change_1h_pct"] is None
     assert result["funding_oi_warning"].startswith("OI_CHANGE_HISTORY_UNAVAILABLE")
+
+
+
+def test_dominance_context_uses_coinpaprika_fallback_with_explicit_coverage(monkeypatch):
+    context.clear_context_cache()
+    now = int(context.time.time())
+    def fake_get(url, params=None):
+        if url == context.COINGECKO_GLOBAL:
+            raise RuntimeError("CoinGecko rate limited")
+        assert url == context.COINPAPRIKA_GLOBAL
+        return {
+            "bitcoin_dominance_percentage": 57.25,
+            "market_cap_usd": 2_500_000_000_000,
+            "last_updated": now,
+        }
+    monkeypatch.setattr(context, "_get_json", fake_get)
+    result = context.dominance_context()
+    assert result["dominance_context_status"] == "VERIFIED"
+    assert result["dominance_provider"] == "COINPAPRIKA_GLOBAL"
+    assert result["btc_dominance_pct"] == 57.25
+    assert result["usdt_dominance_pct"] is None
+    assert result["usdt_dominance_status"] == "UNVERIFIED"
+    assert result["dominance_warning"] == "USDT_DOMINANCE_UNAVAILABLE_FROM_FALLBACK"
+
+
+def test_dominance_context_rejects_stale_coinpaprika_fallback(monkeypatch):
+    context.clear_context_cache()
+    def fake_get(url, params=None):
+        if url == context.COINGECKO_GLOBAL:
+            raise RuntimeError("CoinGecko unavailable")
+        return {
+            "bitcoin_dominance_percentage": 57.25,
+            "market_cap_usd": 2_500_000_000_000,
+            "last_updated": int(context.time.time()) - 3600,
+        }
+    monkeypatch.setattr(context, "_get_json", fake_get)
+    result = context.dominance_context()
+    assert result["dominance_context_status"] == "UNVERIFIED"
+    assert result["btc_dominance_pct"] is None
+    assert "CoinPaprika=ValueError" in result["dominance_warning"]
