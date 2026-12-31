@@ -100,8 +100,18 @@ def fetch_ohlcv_with_provider(symbol="BTCUSDT",timeframe="1h",limit=300,closed_o
     try:
         rows=_binance("klines",{"symbol":symbol,"interval":timeframe,"limit":limit}); provider="BINANCE"
     except Exception as primary_error:
-        rows=_okx("market/candles",{"instId":symbol[:-4]+"-USDT","bar":OKX_BAR[timeframe],"limit":str(limit)})
-        provider="OKX"
+        try:
+            rows=_okx("market/candles",{"instId":symbol[:-4]+"-USDT","bar":OKX_BAR[timeframe],"limit":str(limit)})
+            provider="OKX"
+        except Exception as fallback_error:
+            # Preserve both provider failures. Previously the OKX cooldown error
+            # hid the original Binance mirror failures, making incidents hard
+            # to diagnose from scan reports and Render logs.
+            raise RuntimeError(
+                "All market-data providers failed; "
+                f"Binance={type(primary_error).__name__}: {str(primary_error)[:220]}; "
+                f"OKX={type(fallback_error).__name__}: {str(fallback_error)[:220]}"
+            ) from fallback_error
     if closed_only:
         now=int(time.time()*1000); dur=TF_SECONDS[timeframe]*1000
         rows=[r for r in rows if int(r[0])+dur<=now and (provider!="OKX" or len(r)<9 or str(r[8])=="1")]
