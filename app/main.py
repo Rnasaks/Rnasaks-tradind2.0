@@ -107,6 +107,8 @@ def _scan_report(limit=None):
                                       "score": row.get("confluence_score"),
                                       "score_max_available": row.get("score_max_available", 100),
                                       "gates": row.get("diagnostic_gates", {}),
+                                      "execution_pattern_diagnostics": row.get("execution_pattern_diagnostics", {}),
+                                      "score_components": row.get("score_component_points", {}),
                                       "warnings": row.get("diagnostic_warnings", [])})
         if not row["htf_bias"]:
             rejection_counts["htf_bias"] += 1
@@ -133,6 +135,12 @@ def _scan_report(limit=None):
                 and execution_pattern and row.get("volatility_ok", False)
                 and row["confluence_score"] >= settings.min_confluence_score):
             candidates.append(row)
+    pattern_condition_counts = {}
+    for row in rows:
+        conditions = row.get("execution_pattern_diagnostics", {}).get("conditions", {})
+        for name, passed in conditions.items():
+            item = pattern_condition_counts.setdefault(name, {"passed": 0, "failed": 0})
+            item["passed" if passed else "failed"] += 1
     return {
         "status": "completed",
         "symbols_requested": scan["requested_symbols"],
@@ -148,6 +156,7 @@ def _scan_report(limit=None):
         "rejection_counts": rejection_counts,
         "rejection_reason_counts": dict(sorted(reason_counts.items(), key=lambda item: (-item[1], item[0]))),
         "rejection_details": rejection_details[:50],
+        "execution_pattern_condition_counts": pattern_condition_counts,
         "duration_seconds": scan["duration_seconds"],
         "workers": scan["workers"],
         "candidate_count": len(candidates),
