@@ -89,8 +89,8 @@ def _execution_pattern_diagnostics(frame, metrics, patterns):
     bullish_close = close > open_
     above_prior_high = close > prior_high
     swept_prior_low = low < prior_low
-    reclaimed_prior_low = close > prior_low
-    retested_prior_high = low <= prior_high
+    close_above_prior_low = close > prior_low
+    low_touched_prior_high = low <= prior_high
     breakout_rvol_ok = float(metrics["rvol"]) >= 1.5
     retest_rvol_ok = float(metrics["rvol"]) >= 1.0
     expansion_ok = bool(metrics["expansion"])
@@ -102,8 +102,10 @@ def _execution_pattern_diagnostics(frame, metrics, patterns):
             "bullish_close": bullish_close,
             "close_above_prior_20_high": above_prior_high,
             "low_swept_prior_20_low": swept_prior_low,
-            "close_reclaimed_prior_20_low": reclaimed_prior_low,
-            "low_retested_prior_20_high": retested_prior_high,
+            "close_above_prior_20_low": close_above_prior_low,
+            "low_touched_prior_20_high": low_touched_prior_high,
+            "confirmed_sweep_reclaim": bool(patterns["sweep_reclaim"]),
+            "confirmed_retest_prior_20_high": bool(patterns["retest"]),
             "breakout_rvol_at_least_1_5": breakout_rvol_ok,
             "retest_rvol_at_least_1_0": retest_rvol_ok,
             "atr_expansion": expansion_ok,
