@@ -12,7 +12,10 @@ from app.dual_market import top_usdt_symbols, fetch_ohlcv_with_provider
 
 log = logging.getLogger(__name__)
 FRAMES = ("1d", "4h", "1h", "15m")
-MAX_SCAN_WORKERS = 8
+MAX_SCAN_WORKERS = 2
+# Two independent symbols failing with the explicit dual-provider outage
+# signature indicate a systemic outage, not pair-specific missing history.
+PROVIDER_OUTAGE_FAILURE_THRESHOLD = 2
 
 
 def _frame_metrics(df):
@@ -240,6 +243,9 @@ def scan_universe(limit=50, include_report=False):
     shared_context = market_context()
     failures = Counter()
     attempted = 0
+    provider_outage_failures = 0
+    provider_outage_suspected = False
+    provider_outage_detected = False
     next_index = 0
     pending = {}
 
@@ -254,7 +260,7 @@ def scan_universe(limit=50, include_report=False):
 
     with ThreadPoolExecutor(max_workers=MAX_SCAN_WORKERS) as pool:
         submit_next(pool)
-        while pending and len(results) < limit:
+        while pending and len(results) < limit and not provider_outage_detected:
             done, _ = wait(tuple(pending), return_when=FIRST_COMPLETED)
             for future in done:
                 symbol = pending.pop(future)
@@ -266,8 +272,18 @@ def scan_universe(limit=50, include_report=False):
                 except Exception as exc:
                     reason = str(exc).splitlines()[0][:160] or type(exc).__name__
                     failures[f"{type(exc).__name__}: {reason}"] += 1
+                    if "All market-data providers failed;" in reason:
+                        provider_outage_failures += 1
+                        provider_outage_suspected = True
+                        if provider_outage_failures >= PROVIDER_OUTAGE_FAILURE_THRESHOLD:
+                            provider_outage_detected = True
+                            log.error(
+                                "provider outage detected after %s independent symbol failures; "
+                                "stopping scan backfill to avoid repeated provider requests",
+                                provider_outage_failures,
+                            )
                     log.warning("scan failed %s: %s", symbol, reason)
-            if len(results) < limit:
+            if len(results) < limit and not provider_outage_suspected:
                 submit_next(pool)
 
         # The executor waits for already-running requests. Record their outcomes
@@ -314,6 +330,8 @@ def scan_universe(limit=50, include_report=False):
         "failed_symbols": sum(failures.values()),
         "unscanned_symbols": max(0, len(symbols) - attempted),
         "universe_exhausted": len(results) < limit and attempted >= len(symbols),
+        "provider_outage_detected": provider_outage_detected,
+        "provider_outage_suspected": provider_outage_suspected,
         "failure_reasons": dict(failures),
         "duration_seconds": round(time.monotonic() - started, 2),
         "workers": MAX_SCAN_WORKERS,
