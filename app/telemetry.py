@@ -39,16 +39,18 @@ def configure_posthog(app: FastAPI) -> None:
                 logger.warning("PostHog shutdown failed: %s", type(exc).__name__)
 
 
-def capture_event(app: FastAPI, event: str, properties: dict | None = None) -> None:
-    """Queue an event without allowing analytics failures to affect scanner work."""
+async def capture_event(app: FastAPI, event: str, properties: dict | None = None) -> bool:
+    """Confirm event delivery without allowing analytics failures to affect scanner work."""
     client = getattr(app.state, "posthog", None)
     if client is None:
-        return
+        return False
     try:
-        client.capture(
+        await client.capture_immediate(
             distinct_id="rnasaks-spot-scanner-service",
             event=event,
             properties=properties or {},
         )
+        return True
     except Exception as exc:
         logger.warning("PostHog capture failed: %s", type(exc).__name__)
+        return False
