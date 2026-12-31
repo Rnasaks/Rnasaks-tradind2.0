@@ -10,32 +10,52 @@ OKX_BAR={"15m":"15m","1h":"1H","4h":"4H","1d":"1D"}
 BINANCE=("https://api.binance.com/api/v3","https://api1.binance.com/api/v3","https://api2.binance.com/api/v3","https://data-api.binance.vision/api/v3")
 OKX="https://www.okx.com/api/v5"
 SESSION=requests.Session(); SESSION.headers.update({"User-Agent":"RNASAKS-Spot-Intelligence/2.0","Accept":"application/json"})
-_LOCK=threading.Lock(); _LAST=0.0; _COOLDOWN={}; _CACHE={}; _SYMBOLS=None
+
+# Serialize state updates globally, but pace each provider independently. OKX's
+# public market-data endpoints are deliberately limited to 2 requests/second.
+_LOCK=threading.Lock()
+_HOST_LOCKS={}
+_HOST_LAST={}
+_HOST_GAP_SECONDS={"www.okx.com":0.5}
+_DEFAULT_HOST_GAP_SECONDS=0.2
+_COOLDOWN={}
+_CACHE={}
+_SYMBOLS=None
+
 
 def _get(url,params=None):
-    global _LAST
     host=url.split("/")[2]
-    # One process-wide request gate is deliberate: provider-specific locks
-    # allowed Binance mirrors and OKX fallback traffic to burst independently.
-    # Keep the historical global pacing that was stable before the regression.
     with _LOCK:
-        cooldown=_COOLDOWN.get(host,0)
-        if cooldown>time.monotonic():
-            raise RuntimeError(host+" cooldown")
-        wait=0.2-(time.monotonic()-_LAST)
+        host_lock=_HOST_LOCKS.setdefault(host,threading.Lock())
+    with host_lock:
+        now=time.monotonic()
+        with _LOCK:
+            cooldown=_COOLDOWN.get(host,0.0)
+        if cooldown>now:
+            remaining=max(1,int(cooldown-now))
+            raise RuntimeError(f"{host} cooldown active; retry in {remaining}s")
+        gap=_HOST_GAP_SECONDS.get(host,_DEFAULT_HOST_GAP_SECONDS)
+        wait=gap-(now-_HOST_LAST.get(host,0.0))
         if wait>0:
             time.sleep(wait)
-        _LAST=time.monotonic()
-        r=SESSION.get(url,params=params or {},timeout=(5,15))
-        if r.status_code in (418,429):
-            try: delay=max(30,min(900,float(r.headers.get("Retry-After","60"))))
-            except (TypeError,ValueError): delay=60
-            _COOLDOWN[host]=time.monotonic()+delay
-            raise RuntimeError(f"{host} HTTP {r.status_code}; cooldown {int(delay)}s")
-        if r.status_code>=500:
-            _COOLDOWN[host]=time.monotonic()+15
-        r.raise_for_status()
-        return r.json()
+        with _LOCK:
+            _HOST_LAST[host]=time.monotonic()
+        response=SESSION.get(url,params=params or {},timeout=(5,15))
+        if response.status_code in (418,429):
+            try:
+                retry_after=float(response.headers.get("Retry-After","60"))
+                delay=max(30,min(900,retry_after))
+            except (TypeError,ValueError):
+                delay=60
+            with _LOCK:
+                _COOLDOWN[host]=time.monotonic()+delay
+            raise RuntimeError(f"{host} HTTP {response.status_code}; cooldown {int(delay)}s (Retry-After respected)")
+        if response.status_code>=500:
+            with _LOCK:
+                _COOLDOWN[host]=time.monotonic()+15
+        response.raise_for_status()
+        return response.json()
+
 
 def _binance(path,params=None):
     errors=[]
@@ -44,21 +64,25 @@ def _binance(path,params=None):
         except Exception as e: errors.append(f"{base.split('/')[2]}:{type(e).__name__}:{str(e)[:90]}")
     raise RuntimeError("Binance unavailable ("+", ".join(errors)+")")
 
+
 def _okx(path,params=None):
     data=_get(OKX+"/"+path,params)
     if data.get("code")!="0": raise RuntimeError("OKX API error "+str(data.get("code")))
     return data.get("data",[])
+
 
 def normalize_symbol(symbol):
     s=symbol.upper().replace("/","").replace("-","")
     if not s.endswith("USDT"): raise ValueError("Only USDT Spot symbols supported")
     return s
 
+
 def _frame(rows):
     df=pd.DataFrame([[int(r[0]),float(r[1]),float(r[2]),float(r[3]),float(r[4]),float(r[5])] for r in rows],
         columns=["timestamp","Open","High","Low","Close","Volume"])
     df["Date"]=pd.to_datetime(df.timestamp,unit="ms",utc=True)
     return df.set_index("Date").drop(columns=["timestamp"]).sort_index()
+
 
 def fetch_ohlcv_with_provider(symbol="BTCUSDT",timeframe="1h",limit=300,closed_only=True):
     if timeframe not in TF_SECONDS: raise ValueError("Unsupported timeframe")
@@ -79,12 +103,15 @@ def fetch_ohlcv_with_provider(symbol="BTCUSDT",timeframe="1h",limit=300,closed_o
         for old in sorted(_CACHE,key=lambda k:_CACHE[k][0])[:100]: _CACHE.pop(old,None)
     return frame,provider
 
+
 def fetch_ohlcv(symbol="BTCUSDT",timeframe="1h",limit=300,closed_only=True):
     return fetch_ohlcv_with_provider(symbol,timeframe,limit,closed_only)[0]
+
 
 def _eligible(base,quote,status,spot=True):
     base=base.upper()
     return status in {"TRADING","live"} and quote.upper()=="USDT" and spot and base not in {"USDC","FDUSD","TUSD","USDP","DAI","USDE","PYUSD","EUR","TRY","BRL"} and not base.endswith(("UP","DOWN","BULL","BEAR")) and not any(x in base for x in ("2L","2S","3L","3S","5L","5S"))
+
 
 def top_usdt_symbols(limit=50):
     global _SYMBOLS

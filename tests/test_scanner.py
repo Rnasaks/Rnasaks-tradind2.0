@@ -24,6 +24,8 @@ def test_frame_metrics_uses_only_closed_frame_input():
     assert metrics["close"] == close[-1]
     assert metrics["ema50"] > metrics["ema200"]
     assert metrics["trend_up"] is True
+    assert metrics["ema50_slope_up"] is True
+    assert metrics["ema200_slope_up"] is True
     assert round(metrics["rvol"], 2) == 1.9
     assert metrics["atr_pct"] > 0
 
@@ -79,3 +81,84 @@ def test_scan_universe_backfills_failed_pairs_to_requested_success_count(monkeyp
     assert report["failed_symbols"] == 1
     assert {row["symbol"] for row in report["results"]} == {"BBBUSDT", "CCCUSDT"}
     assert report["failure_reasons"] == {"ValueError: insufficient_closed_candles:120": 1}
+
+
+
+def test_scanner_exposes_auditable_gate_and_score_breakdown(monkeypatch):
+    import app.scanner as scanner
+
+    n = 260
+    close = [100 + i * 0.5 for i in range(n)]
+    frame = pd.DataFrame({
+        "Open": [x - 0.2 for x in close],
+        "High": [x + 1 for x in close],
+        "Low": [x - 1 for x in close],
+        "Close": close,
+        "Volume": [1000.0] * (n - 1) + [2000.0],
+    }, index=pd.date_range("2025-01-01", periods=n, freq="15min", tz="UTC"))
+
+    monkeypatch.setattr(scanner, "fetch_ohlcv_with_provider", lambda *args, **kwargs: (frame.copy(), "BINANCE"))
+    monkeypatch.setattr(scanner, "market_context", lambda: {
+        "dominance_context_status": "UNVERIFIED", "funding_oi_context_status": "UNVERIFIED",
+        "news_context_status": "UNVERIFIED", "dominance_warning": "test",
+        "funding_oi_warning": "test", "news_context_warning": "test",
+    })
+    row = scanner.analyze_symbol("AAAUSDT")
+
+    assert row["score_max_available"] == 100
+    assert sum(row["score_component_points"].values()) == row["confluence_score"]
+    assert row["score_component_points"]["risk_reward"] == 0
+    assert row["diagnostic_gates"]["risk_reward_verified"] is False
+    assert row["entry_eligible"] is False
+    assert "CONTEXT_UNVERIFIED" in " ".join(row["rejection_reasons"])
+    assert any(reason in row["rejection_reasons"] for reason in ("RR_TP1_BELOW_1_5", "NO_CONFIRMED_STRUCTURAL_STOP", "NO_CONFIRMED_OVERHEAD_TP1"))
+    assert "HTF_EMA50_200_SLOPE_NOT_FULLY_ALIGNED" not in row["rejection_reasons"]
+    assert isinstance(row["diagnostic_warnings"], list)
+    assert row["last_closed_candle_time_15m"] == str(frame.index[-1])
+    assert "htf_strict_slope_alignment" in row["diagnostic_gates"]
+
+
+def test_scan_universe_backfills_to_fifty_data_complete_pairs(monkeypatch):
+    import app.scanner as scanner
+
+    symbols = [f"PAIR{i:02d}USDT" for i in range(75)]
+    monkeypatch.setattr(scanner, "top_usdt_symbols", lambda limit: symbols[:limit])
+
+    def fake_analyze(symbol):
+        index = int(symbol[4:6])
+        if index < 10:
+            raise RuntimeError("temporary provider failure")
+        return {"symbol": symbol, "confluence_score": 60, "rvol_15m": 1.1}
+
+    monkeypatch.setattr(scanner, "analyze_symbol", fake_analyze)
+    result = scanner.scan_universe(50, include_report=True)
+
+    assert result["requested_symbols"] == 50
+    assert result["successful_symbols"] == 50
+    assert len(result["results"]) == 50
+    assert result["failed_symbols"] == 10
+    assert result["attempted_symbols"] >= 60
+    assert len({row["symbol"] for row in result["results"]}) == 50
+    assert result["candidate_pool_size"] == 75
+
+
+def test_scan_universe_reports_incomplete_when_candidate_pool_exhausted(monkeypatch):
+    import app.scanner as scanner
+
+    monkeypatch.setattr(
+        scanner, "top_usdt_symbols",
+        lambda limit: [f"PAIR{i:02d}USDT" for i in range(55)],
+    )
+
+    def fake_analyze(symbol):
+        if int(symbol[4:6]) < 10:
+            raise RuntimeError("provider unavailable")
+        return {"symbol": symbol, "confluence_score": 55, "rvol_15m": 1.0}
+
+    monkeypatch.setattr(scanner, "analyze_symbol", fake_analyze)
+    result = scanner.scan_universe(50, include_report=True)
+
+    assert result["successful_symbols"] == 45
+    assert result["failed_symbols"] == 10
+    assert result["universe_exhausted"] is True
+    assert result["unscanned_symbols"] == 0

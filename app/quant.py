@@ -14,7 +14,7 @@ def score_setup(meta:dict,threshold:int=78)->Score:
     for key,weight in WEIGHTS.items():
         try: value=float(meta.get(key,0))
         except (TypeError,ValueError): value=0.0
-        parts[key]=round(max(0.0,min(1.0,value))*weight)
+        parts[key]=int(max(0.0,min(1.0,value))*weight + 0.5)
     total=sum(parts.values()); reasons=[]; warnings=[]
     if not meta.get("confirmed",False): reasons.append("CANDLE_NOT_CONFIRMED")
     if not meta.get("htf_aligned",False): reasons.append("HTF_BIAS_NOT_ALIGNED")

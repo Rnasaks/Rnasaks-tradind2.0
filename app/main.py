@@ -14,6 +14,22 @@ app.include_router(router)
 telegram_registration_status="not_configured"
 telegram_menu_status="not_configured"
 
+# Coalesce overlapping Telegram /scan requests in this process. A later
+# request after completion starts a fresh scan; callers share the same result.
+_scan_task: asyncio.Task | None = None
+_scan_task_lock = asyncio.Lock()
+
+
+async def _get_shared_scan_report():
+    global _scan_task
+    async with _scan_task_lock:
+        if _scan_task is None or _scan_task.done():
+            _scan_task = asyncio.create_task(
+                asyncio.to_thread(_scan_report, settings.scan_top_n)
+            )
+        task = _scan_task
+    return await asyncio.shield(task)
+
 
 @app.on_event("startup")
 def register_render_telegram_webhook():
@@ -77,16 +93,43 @@ def register_render_telegram_webhook():
 def _scan_report(limit=None):
     scan = scan_universe(limit or settings.scan_top_n, include_report=True)
     rows = scan["results"]
-    rejection_counts = {"htf_bias": 0, "range_breakout": 0, "confluence_score": 0}
+    rejection_counts = {"htf_bias": 0, "htf_strict_slope": 0, "execution_trend_1h": 0, "execution_pattern": 0, "volatility": 0, "confluence_score": 0, "risk_reward": 0, "context_unverified": 0}
     candidates = []
+    reason_counts = {}
+    rejection_details = []
     for row in rows:
+        reasons = row.get("rejection_reasons", [])
+        for reason in reasons:
+            reason_counts[reason] = reason_counts.get(reason, 0) + 1
+        if reasons:
+            rejection_details.append({"symbol": row.get("symbol"), "reasons": reasons,
+                                      "score": row.get("confluence_score"),
+                                      "score_max_available": row.get("score_max_available", 100),
+                                      "gates": row.get("diagnostic_gates", {}),
+                                      "warnings": row.get("diagnostic_warnings", [])})
         if not row["htf_bias"]:
             rejection_counts["htf_bias"] += 1
-        if not row["range_breakout"]:
-            rejection_counts["range_breakout"] += 1
+        if not row.get("htf_strict_slope_alignment", False):
+            rejection_counts["htf_strict_slope"] += 1
+        if not row.get("execution_trend_1h", row.get("trend_1h", False)):
+            rejection_counts["execution_trend_1h"] += 1
+        if not row.get("volatility_ok", False):
+            rejection_counts["volatility"] += 1
+        execution_pattern = bool(row.get("range_breakout") or row.get("sweep_reclaim") or row.get("retest_proxy"))
+        if not execution_pattern:
+            rejection_counts["execution_pattern"] += 1
         if row["confluence_score"] < settings.min_confluence_score:
             rejection_counts["confluence_score"] += 1
-        if (row["htf_bias"] and row["range_breakout"]
+        if not row.get("risk_reward_verified", False) or row.get("risk_reward_tp1", 0) < 1.5:
+            rejection_counts["risk_reward"] += 1
+        if any(reason.startswith("CONTEXT_UNVERIFIED") for reason in reasons):
+            rejection_counts["context_unverified"] += 1
+        if (row.get("entry_eligible", False) is True
+                and row.get("risk_reward_verified", False) is True
+                and row.get("risk_reward_tp1", 0) >= 1.5
+                and row["htf_bias"] and row.get("htf_strict_slope_alignment", False)
+                and row.get("execution_trend_1h", row.get("trend_1h", False))
+                and execution_pattern and row.get("volatility_ok", False)
                 and row["confluence_score"] >= settings.min_confluence_score):
             candidates.append(row)
     return {
@@ -100,6 +143,8 @@ def _scan_report(limit=None):
         "universe_exhausted": scan["universe_exhausted"],
         "failure_reasons": scan["failure_reasons"],
         "rejection_counts": rejection_counts,
+        "rejection_reason_counts": dict(sorted(reason_counts.items(), key=lambda item: (-item[1], item[0]))),
+        "rejection_details": rejection_details[:50],
         "duration_seconds": scan["duration_seconds"],
         "workers": scan["workers"],
         "candidate_count": len(candidates),
@@ -223,13 +268,14 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
             con.close()
             try:
                 report=await asyncio.wait_for(
-                    asyncio.to_thread(_scan_report, settings.scan_top_n),
+                    _get_shared_scan_report(),
                     timeout=150,
                 )
                 candidates=report["candidates"]
                 lines=[f"{r['symbol']} | {r['confluence_score']}/100 | RVOL {r['rvol_15m']:.2f}"
                        for r in candidates[:10]]
                 rejects=report["rejection_counts"]
+                reason_summary=", ".join(f"{reason}={count}" for reason,count in list(report.get("rejection_reason_counts", {}).items())[:5]) or "none"
                 failure_text=", ".join(
                     f"{reason} ({count})"
                     for reason,count in sorted(report["failure_reasons"].items(), key=lambda item: item[1], reverse=True)[:3]
@@ -239,7 +285,8 @@ async def telegram_webhook(request:Request,x_telegram_bot_api_secret_token:str|N
                         f"Pairs attempted: {report['symbols_attempted']} | Failed: {report['symbols_failed']}\n"
                         f"Scan duration: {report['duration_seconds']:.1f}s\n"
                         f"Qualified diagnostics: {len(candidates)}\n"
-                        f"Filter rejects: HTF {rejects['htf_bias']}, breakout {rejects['range_breakout']}, score {rejects['confluence_score']}\n"
+                        f"Filter rejects (overlapping): HTF {rejects['htf_bias']}, strict slope {rejects['htf_strict_slope']}, 1H trend {rejects['execution_trend_1h']}, pattern {rejects['execution_pattern']}, volatility {rejects['volatility']}, score {rejects['confluence_score']}, R:R {rejects['risk_reward']}, context {rejects['context_unverified']}\n"
+                        f"Top rejection reasons: {reason_summary}\n"
                         f"Data errors: {failure_text}\n"
                         + ("\n".join(lines) if lines else "No candidates passed filters.")
                         + "\nDiagnostics only; no buy/sell signal or order.")

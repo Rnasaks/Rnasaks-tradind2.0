@@ -1,22 +1,156 @@
-"""Secondary public derivatives sentiment context; never used as Spot execution data."""
-from app.dual_market import _okx, normalize_symbol
+"""Public market-regime context for Spot research; never an execution data source."""
+from __future__ import annotations
 
-def funding_oi_context(symbol:str)->dict:
-    base=normalize_symbol(symbol)[:-4]
-    inst=base+"-USDT-SWAP"
+import threading
+import time
+
+import requests
+
+from app.dual_market import _okx
+
+COINGECKO_GLOBAL = "https://api.coingecko.com/api/v3/global"
+BINANCE_FAPI = "https://fapi.binance.com"
+TIMEOUT = (4, 10)
+_LOCK = threading.Lock()
+_CACHE = {}
+_SESSION = requests.Session()
+_SESSION.headers.update({"User-Agent": "RNASAKS-Spot-Intelligence/2.0", "Accept": "application/json"})
+
+
+def _cached(key, ttl, loader):
+    now = time.monotonic()
+    with _LOCK:
+        item = _CACHE.get(key)
+        if item and now - item[0] < ttl:
+            return dict(item[1])
+    value = loader()
+    with _LOCK:
+        _CACHE[key] = (time.monotonic(), dict(value))
+    return value
+
+
+def _get_json(url, params=None):
+    response = _SESSION.get(url, params=params or {}, timeout=TIMEOUT)
+    response.raise_for_status()
+    return response.json()
+
+
+def dominance_context():
+    """CoinGecko global snapshot: BTC and USDT market-cap dominance."""
+    def load():
+        data = _get_json(COINGECKO_GLOBAL).get("data", {})
+        pct = data.get("market_cap_percentage", {})
+        btc, usdt = float(pct["btc"]), float(pct["usdt"])
+        if not (0 < btc < 100 and 0 < usdt < 100):
+            raise ValueError("invalid dominance percentage")
+        return {
+            "dominance_context_status": "VERIFIED",
+            "dominance_provider": "COINGECKO_GLOBAL",
+            "btc_dominance_pct": round(btc, 4),
+            "usdt_dominance_pct": round(usdt, 4),
+            "total_market_cap_usd": float(data.get("total_market_cap", {}).get("usd") or 0),
+            "dominance_block": False,
+            "dominance_warning": None,
+            "dominance_timestamp": int(time.time()),
+        }
+
     try:
-        funding=_okx("public/funding-rate",{"instId":inst})
-        oi=_okx("public/open-interest",{"instId":inst,"instType":"SWAP"})
-        if not funding or not oi: raise ValueError("empty derivatives context")
-        rate=float(funding[0].get("fundingRate") or 0)
-        open_interest=float(oi[0].get("oi") or 0)
-        # Extreme positive/negative funding is a crowding warning, not a directional signal.
-        blocked=abs(rate)>=0.0005
-        return {"funding_oi_context_status":"VERIFIED","funding_rate":rate,
-                "open_interest_contracts":open_interest,"funding_oi_block":blocked,
-                "funding_oi_warning":"EXTREME_FUNDING" if blocked else None,
-                "context_provider":"OKX_PUBLIC_SWAP"}
+        return _cached("dominance_global", 300, load)
     except Exception as exc:
-        return {"funding_oi_context_status":"UNVERIFIED","funding_oi_block":False,
-                "funding_oi_warning":"UNAVAILABLE:"+type(exc).__name__,
-                "context_provider":"UNVERIFIED"}
+        return {
+            "dominance_context_status": "UNVERIFIED",
+            "dominance_provider": None, "btc_dominance_pct": None,
+            "usdt_dominance_pct": None, "total_market_cap_usd": None,
+            "dominance_block": False,
+            "dominance_warning": "UNAVAILABLE:" + type(exc).__name__,
+            "dominance_timestamp": int(time.time()),
+        }
+
+
+def _binance_btc_funding_oi():
+    funding = _get_json(f"{BINANCE_FAPI}/fapi/v1/premiumIndex", {"symbol": "BTCUSDT"})
+    history = _get_json(
+        f"{BINANCE_FAPI}/futures/data/openInterestHist",
+        {"symbol": "BTCUSDT", "period": "1h", "limit": 2},
+    )
+    if not isinstance(history, list) or len(history) < 2:
+        raise ValueError("insufficient OI history")
+    old = float(history[-2].get("sumOpenInterestValue") or 0)
+    new = float(history[-1].get("sumOpenInterestValue") or 0)
+    if old <= 0 or new <= 0:
+        raise ValueError("invalid OI history")
+    rate = float(funding["lastFundingRate"])
+    change = (new / old - 1.0) * 100.0
+    return {
+        "funding_oi_context_status": "VERIFIED",
+        "funding_oi_provider": "BINANCE_FUTURES_PUBLIC",
+        "funding_benchmark": "BTCUSDT",
+        "funding_rate": rate, "funding_rate_pct": rate * 100.0,
+        "oi_change_1h_pct": round(change, 4),
+        "open_interest_value": new,
+        "funding_oi_block": abs(rate) >= 0.0005,
+        "funding_oi_warning": "EXTREME_BTC_FUNDING" if abs(rate) >= 0.0005 else None,
+        "funding_oi_timestamp": int(time.time()),
+    }
+
+
+def _okx_btc_funding_oi():
+    funding = _okx("public/funding-rate", {"instId": "BTC-USDT-SWAP"})
+    oi = _okx("public/open-interest", {"instId": "BTC-USDT-SWAP", "instType": "SWAP"})
+    if not funding or not oi:
+        raise ValueError("empty OKX derivatives response")
+    rate = float(funding[0]["fundingRate"])
+    # Current OI is not an OI trend. Do not mark this feed verified without a
+    # comparable historical observation.
+    return {
+        "funding_oi_context_status": "UNVERIFIED",
+        "funding_oi_provider": "OKX_PUBLIC",
+        "funding_benchmark": "BTC-USDT-SWAP",
+        "funding_rate": rate, "funding_rate_pct": rate * 100.0,
+        "oi_change_1h_pct": None,
+        "open_interest_value": float(oi[0].get("oi") or 0),
+        "funding_oi_block": False,
+        "funding_oi_warning": "OI_CHANGE_HISTORY_UNAVAILABLE",
+        "funding_oi_timestamp": int(time.time()),
+    }
+
+
+def funding_oi_context():
+    """BTC perpetuals are a market-wide derivatives sentiment proxy for Spot."""
+    def load():
+        try:
+            return _binance_btc_funding_oi()
+        except Exception as primary_error:
+            try:
+                return _okx_btc_funding_oi()
+            except Exception as fallback_error:
+                return {
+                    "funding_oi_context_status": "UNVERIFIED",
+                    "funding_oi_provider": None, "funding_benchmark": "BTCUSDT",
+                    "funding_rate": None, "funding_rate_pct": None,
+                    "oi_change_1h_pct": None, "open_interest_value": None,
+                    "funding_oi_block": False,
+                    "funding_oi_warning": "UNAVAILABLE:"
+                        + type(primary_error).__name__ + "/"
+                        + type(fallback_error).__name__,
+                    "funding_oi_timestamp": int(time.time()),
+                }
+
+    return _cached("funding_oi_btc", 60, load)
+
+
+def market_context():
+    """Separate feed statuses prevent a healthy source masking a failed source."""
+    result = {}
+    result.update(dominance_context())
+    result.update(funding_oi_context())
+    result.update({
+        "news_context_status": "UNVERIFIED",
+        "news_context_warning": "NEWS_PROVIDER_NOT_INTEGRATED",
+    })
+    return result
+
+
+def clear_context_cache():
+    with _LOCK:
+        _CACHE.clear()

@@ -5,6 +5,9 @@ from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 import pandas as pd
+from app.quant import score_setup
+from app.qualification import structural_risk_reward
+from app.context import market_context
 from app.dual_market import top_usdt_symbols, fetch_ohlcv_with_provider
 
 log = logging.getLogger(__name__)
@@ -20,25 +23,60 @@ def _frame_metrics(df):
     ema200 = close.ewm(span=200, adjust=False).mean()
     prev = close.shift(1)
     tr = pd.concat([high-low, (high-prev).abs(), (low-prev).abs()], axis=1).max(axis=1)
-    atr = float(tr.ewm(alpha=1/14, adjust=False).mean().iloc[-1])
+    # Match Pine ta.atr(14): Wilder RMA seeded by the first 14-TR SMA.
+    tr_values = tr.to_numpy(dtype=float)
+    if len(tr_values) < 14:
+        raise ValueError("insufficient_true_range_for_atr")
+    atr_values = [float("nan")] * len(tr_values)
+    atr_values[13] = float(pd.Series(tr_values[:14]).mean())
+    for i in range(14, len(tr_values)):
+        atr_values[i] = (atr_values[i - 1] * 13.0 + tr_values[i]) / 14.0
+    atr = float(atr_values[-1])
     avg = float(volume.rolling(20).mean().iloc[-1])
     rvol = float(volume.iloc[-1] / avg) if avg > 0 else 0.0
     prior_high = float(high.iloc[-21:-1].max())
     prior_low = float(low.iloc[-21:-1].min())
-    ema_slope = bool(ema50.iloc[-1] > ema50.iloc[-4])
+    ema50_slope_up = bool(ema50.iloc[-1] > ema50.iloc[-2])
+    ema200_slope_up = bool(ema200.iloc[-1] > ema200.iloc[-2])
+    atr_pct_series = pd.Series(atr_values, index=df.index) / close
+    atr_pct_baseline = float(atr_pct_series.rolling(50).mean().iloc[-1])
+    expansion = bool(atr / float(close.iloc[-1]) > atr_pct_baseline)
+    compression = bool(atr / float(close.iloc[-1]) < atr_pct_baseline)
     return {
         "close": float(close.iloc[-1]), "ema50": float(ema50.iloc[-1]),
         "ema200": float(ema200.iloc[-1]),
         "trend_up": bool(ema50.iloc[-1] > ema200.iloc[-1] and close.iloc[-1] > ema50.iloc[-1]),
-        "ema50_slope_up": ema_slope, "atr": atr,
-        "atr_pct": atr / float(close.iloc[-1]), "rvol": rvol,
+        "ema50_slope_up": ema50_slope_up,
+        "ema200_slope_up": ema200_slope_up, "atr": atr,
+        "atr_pct": atr / float(close.iloc[-1]), "atr_pct_baseline": atr_pct_baseline,
+        "expansion": expansion, "compression": compression, "rvol": rvol,
         "prior_high": prior_high, "prior_low": prior_low,
     }
 
 
+def _execution_patterns(frame, metrics):
+    """Canonical 15m patterns; all reference levels exclude the current candle."""
+    last = frame.iloc[-1]
+    prior_high, prior_low = metrics["prior_high"], metrics["prior_low"]
+    close = float(last["Close"])
+    open_ = float(last["Open"])
+    low = float(last["Low"])
+    sweep_reclaim = low < prior_low and close > prior_low and close > open_
+    breakout = close > prior_high and metrics["rvol"] >= 1.5 and metrics["expansion"]
+    retest = (
+        low <= prior_high and close > prior_high and close > open_
+        and metrics["rvol"] >= 1.0
+    )
+    return {
+        "sweep_reclaim": bool(sweep_reclaim),
+        "breakout": bool(breakout),
+        "retest": bool(retest),
+    }
+
+
 def analyze_symbol(symbol):
-    # Fetch independent timeframes concurrently. The shared provider client still
-    # applies a global request-spacing limit and per-host cooldowns.
+    # Fetch independent timeframes concurrently. The provider client serializes
+    # requests per host and applies stricter pacing/cooldowns to OKX.
     with ThreadPoolExecutor(max_workers=len(FRAMES)) as pool:
         futures = {
             tf: pool.submit(fetch_ohlcv_with_provider, symbol, tf, 260, True)
@@ -50,43 +88,106 @@ def analyze_symbol(symbol):
     m = {tf: _frame_metrics(frames[tf]) for tf in FRAMES}
     d1, h4, h1, m15 = (m[tf] for tf in FRAMES)
     htf = d1["trend_up"] and h4["trend_up"] and d1["ema50_slope_up"] and h4["ema50_slope_up"]
-    last = frames["15m"].iloc[-1]
-    low = m15["prior_low"]
-    sweep_reclaim = (
-        float(last["Low"]) < low
-        and float(last["Close"]) > low
-        and float(last["Close"]) > float(last["Open"])
-    )
-    breakout = m15["close"] > h1["prior_high"] and m15["rvol"] >= 1.5
-    retest = (
-        float(last["Low"]) <= h1["prior_high"]
-        and m15["close"] > h1["prior_high"]
-        and m15["rvol"] >= 1.0
-    )
+    # Canonical HTF rule: 1D + 4H EMA50>EMA200 and EMA50 rising.
+    # 1H execution trend is a separate gate, matching the Pine contract.
+    htf_strict = htf
+    # Execution patterns use the same 15m prior-20-bar levels as Pine.
+    patterns = _execution_patterns(frames["15m"], m15)
+    sweep_reclaim = patterns["sweep_reclaim"]
+    breakout = patterns["breakout"]
+    retest = patterns["retest"]
     atr_pct = m15["atr_pct"]
     volatility_ok = 0.002 <= atr_pct <= 0.04
     trend_score = 1.0 if htf and h1["trend_up"] else 0.0
     liquidity_score = 1.0 if sweep_reclaim or retest else 0.7 if breakout else 0.0
     volume_score = min(1.0, max(0.0, (m15["rvol"] - 0.8) / 1.7))
-    vol_score = 1.0 if volatility_ok else 0.0
-    # No verified structural target exists in the scanner-only data path.
-    # Keep R:R at zero and block paper entries until a valid target/stop model exists.
+    vol_score = 1.0 if m15["expansion"] else 0.5 if m15["compression"] else 0.0
+    structural = structural_risk_reward(frames["15m"], m15["close"], m15["atr"])
+    rr_ok = bool(structural["verified"] and structural["rr_tp1"] >= 1.5)
+    context = market_context()
+    quant_score = score_setup({
+        "confirmed": True,
+        "htf_aligned": bool(htf_strict),
+        "rr_tp1": structural["rr_tp1"] if structural["verified"] else 0.0,
+        "trend_structure": trend_score,
+        "liquidity_retest": liquidity_score,
+        "volume_proxy": volume_score,
+        "volatility": vol_score,
+        "risk_reward": 1.0 if rr_ok else 0.0,
+        "illiquid": m15["rvol"] < 0.5,
+        "dominance_context_status": context["dominance_context_status"],
+        "funding_oi_context_status": context["funding_oi_context_status"],
+        "news_context_status": context["news_context_status"],
+        "dominance_block": context.get("dominance_block", False),
+        "funding_oi_block": context.get("funding_oi_block", False),
+    }, threshold=78)
     components = {
         "trend_structure": trend_score, "liquidity_retest": liquidity_score,
-        "volume_proxy": volume_score, "volatility": vol_score, "risk_reward": 0.0,
+        "volume_proxy": volume_score, "volatility": vol_score,
+        "risk_reward": 1.0 if rr_ok else 0.0,
     }
-    score = round(30*trend_score + 25*liquidity_score + 15*volume_score + 10*vol_score)
+    score_points = quant_score.components
+    score = quant_score.total
+    gates = {
+        "htf_bias": bool(htf),
+        "htf_strict_slope_alignment": bool(htf_strict),
+        "execution_trend_1h": bool(h1["trend_up"]),
+        "range_breakout": bool(breakout),
+        "sweep_reclaim": bool(sweep_reclaim),
+        "retest_proxy": bool(retest),
+        "volatility": bool(volatility_ok),
+        "score_threshold_78": bool(score >= 78),
+        "risk_reward_verified": bool(structural["verified"]),
+        "rr_tp1_at_least_1_5": rr_ok,
+        "dominance_context_verified": context["dominance_context_status"] == "VERIFIED",
+        "funding_oi_context_verified": context["funding_oi_context_status"] == "VERIFIED",
+        "news_context_verified": context["news_context_status"] == "VERIFIED",
+    }
+    rejection_reasons = list(quant_score.reasons)
+    for reason, failed in (
+        ("HTF_BIAS_NOT_ALIGNED", not htf),
+        ("HTF_EMA50_200_SLOPE_NOT_FULLY_ALIGNED", not htf_strict),
+        ("EXECUTION_TREND_1H_NOT_BULLISH", not h1["trend_up"]),
+        ("NO_QUALIFIED_EXECUTION_PATTERN", not (breakout or sweep_reclaim or retest)),
+        ("ATR_VOLATILITY_OUT_OF_RANGE", not volatility_ok),
+    ):
+        if failed and reason not in rejection_reasons:
+            rejection_reasons.append(reason)
+    diagnostic_warnings = list(quant_score.warnings)
+    if structural["reason"] and structural["reason"] not in rejection_reasons:
+        rejection_reasons.append(structural["reason"])
     return {
         "symbol": symbol, "last_price": m15["close"], "htf_bias": bool(htf),
+        "htf_strict_slope_alignment": bool(htf_strict),
+        "htf_1d_ema50_slope_up": bool(d1["ema50_slope_up"]),
+        "htf_1d_ema200_slope_up": bool(d1["ema200_slope_up"]),
+        "htf_4h_ema50_slope_up": bool(h4["ema50_slope_up"]),
+        "htf_4h_ema200_slope_up": bool(h4["ema200_slope_up"]),
         "trend_1d": d1["trend_up"], "trend_4h": h4["trend_up"], "trend_1h": h1["trend_up"],
         "rvol_15m": round(m15["rvol"], 2), "atr_pct_15m": round(atr_pct*100, 3),
         "range_breakout": bool(breakout), "sweep_reclaim": bool(sweep_reclaim),
         "retest_proxy": bool(retest), "volatility_ok": bool(volatility_ok),
-        "confluence_score": int(score), "score_components": components,
+        "confluence_score": int(score), "score_max_available": 100,
+        "score_components": components, "score_component_points": score_points,
+        "diagnostic_gates": gates, "rejection_reasons": rejection_reasons,
+        "diagnostic_warnings": diagnostic_warnings + [
+            value for value in (
+                context.get("dominance_warning"),
+                context.get("funding_oi_warning"),
+                context.get("news_context_warning"),
+            ) if value
+        ],
+        "market_context": context,
+        "structural_stop": structural["stop"], "structural_tp1": structural["tp1"],
+        "risk_reward_tp1": structural["rr_tp1"], "risk_reward_verified": bool(structural["verified"]),
+        "execution_trend_1h": bool(h1["trend_up"]),
+        "breakout_reference_15m": float(m15["prior_high"]),
+        "sweep_reference_15m": float(m15["prior_low"]),
+        "last_closed_candle_time_15m": str(frames["15m"].index[-1]),
         "providers": providers,
         "data_provider": "BINANCE" if set(providers.values()) == {"BINANCE"} else "MIXED_OR_OKX",
-        "diagnostic_only": True, "entry_eligible": False,
-        "entry_block_reason": "R:R and external context require verified structural levels",
+        "diagnostic_only": True, "entry_eligible": bool(quant_score.accepted),
+        "entry_block_reason": None if quant_score.accepted else ";".join(rejection_reasons),
     }
 
 
