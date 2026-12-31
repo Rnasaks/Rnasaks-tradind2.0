@@ -11,12 +11,13 @@ BINANCE=("https://api.binance.com/api/v3","https://api1.binance.com/api/v3","htt
 OKX="https://www.okx.com/api/v5"
 SESSION=requests.Session(); SESSION.headers.update({"User-Agent":"RNASAKS-Spot-Intelligence/2.0","Accept":"application/json"})
 
-# Serialize state updates globally, but pace each provider independently. OKX's
-# public market-data endpoints are deliberately limited to 2 requests/second.
+# Serialize state updates globally, but pace each provider independently.
+# OKX candle endpoints allow 40 req/2s (latest) and 20 req/2s (history).
+# 150ms spacing stays below the stricter history limit while reserving headroom.
 _LOCK=threading.Lock()
 _HOST_LOCKS={}
 _HOST_LAST={}
-_HOST_GAP_SECONDS={"www.okx.com":0.5}
+_HOST_GAP_SECONDS={"www.okx.com":0.15}
 _DEFAULT_HOST_GAP_SECONDS=0.12
 _COOLDOWN={}
 _PROVIDER_COOLDOWN={}
