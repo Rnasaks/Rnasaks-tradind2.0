@@ -12,7 +12,7 @@ from app.dual_market import top_usdt_symbols, fetch_ohlcv_with_provider
 
 log = logging.getLogger(__name__)
 FRAMES = ("1d", "4h", "1h", "15m")
-MAX_SCAN_WORKERS = 4
+MAX_SCAN_WORKERS = 8
 
 
 def _frame_metrics(df):
@@ -74,7 +74,7 @@ def _execution_patterns(frame, metrics):
     }
 
 
-def analyze_symbol(symbol):
+def analyze_symbol(symbol, context=None):
     # Fetch independent timeframes concurrently. The provider client serializes
     # requests per host and applies stricter pacing/cooldowns to OKX.
     with ThreadPoolExecutor(max_workers=len(FRAMES)) as pool:
@@ -104,7 +104,7 @@ def analyze_symbol(symbol):
     vol_score = 1.0 if m15["expansion"] else 0.5 if m15["compression"] else 0.0
     structural = structural_risk_reward(frames["15m"], m15["close"], m15["atr"])
     rr_ok = bool(structural["verified"] and structural["rr_tp1"] >= 1.5)
-    context = market_context()
+    context = context if context is not None else market_context()
     quant_score = score_setup({
         "confirmed": True,
         "htf_aligned": bool(htf_strict),
@@ -199,6 +199,9 @@ def scan_universe(limit=50, include_report=False):
     pool_size = min(100, max(limit, limit + max(10, limit // 2)))
     symbols = top_usdt_symbols(pool_size)
     results = []
+    # One market-wide context snapshot per scan, not one external context
+    # lookup per symbol. Context is cached and shared read-only across workers.
+    shared_context = market_context()
     failures = Counter()
     attempted = 0
     next_index = 0
@@ -211,7 +214,7 @@ def scan_universe(limit=50, include_report=False):
                and len(pending) < MAX_SCAN_WORKERS):
             symbol = symbols[next_index]
             next_index += 1
-            pending[pool.submit(analyze_symbol, symbol)] = symbol
+            pending[pool.submit(analyze_symbol, symbol, shared_context)] = symbol
 
     with ThreadPoolExecutor(max_workers=MAX_SCAN_WORKERS) as pool:
         submit_next(pool)
