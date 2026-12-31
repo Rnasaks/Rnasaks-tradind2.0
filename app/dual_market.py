@@ -58,7 +58,7 @@ def _get(url,params=None):
                     # Binance 418/-1003 can include an absolute ban-until
                     # timestamp. Respect it instead of retrying every mirror.
                     import re
-                    match=re.search(r"banned until (\\d{13})",detail,re.I)
+                    match=re.search(r"banned until (\d{13})",detail,re.I)
                     if match:
                         remaining=(int(match.group(1))-int(time.time()*1000))/1000
                         if remaining>0:
