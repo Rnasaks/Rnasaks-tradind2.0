@@ -244,6 +244,7 @@ def scan_universe(limit=50, include_report=False):
     failures = Counter()
     attempted = 0
     provider_outage_failures = 0
+    provider_outage_suspected = False
     provider_outage_detected = False
     next_index = 0
     pending = {}
@@ -273,6 +274,7 @@ def scan_universe(limit=50, include_report=False):
                     failures[f"{type(exc).__name__}: {reason}"] += 1
                     if "All market-data providers failed;" in reason:
                         provider_outage_failures += 1
+                        provider_outage_suspected = True
                         if provider_outage_failures >= PROVIDER_OUTAGE_FAILURE_THRESHOLD:
                             provider_outage_detected = True
                             log.error(
@@ -281,7 +283,7 @@ def scan_universe(limit=50, include_report=False):
                                 provider_outage_failures,
                             )
                     log.warning("scan failed %s: %s", symbol, reason)
-            if len(results) < limit and not provider_outage_detected:
+            if len(results) < limit and not provider_outage_suspected:
                 submit_next(pool)
 
         # The executor waits for already-running requests. Record their outcomes
@@ -329,6 +331,7 @@ def scan_universe(limit=50, include_report=False):
         "unscanned_symbols": max(0, len(symbols) - attempted),
         "universe_exhausted": len(results) < limit and attempted >= len(symbols),
         "provider_outage_detected": provider_outage_detected,
+        "provider_outage_suspected": provider_outage_suspected,
         "failure_reasons": dict(failures),
         "duration_seconds": round(time.monotonic() - started, 2),
         "workers": MAX_SCAN_WORKERS,
